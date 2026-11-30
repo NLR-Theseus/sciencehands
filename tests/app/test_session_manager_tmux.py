@@ -259,6 +259,10 @@ def test_empty_tmux_name_never_reaches_tmux(monkeypatch):
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="needs tmux")
 def test_tmux_targets_match_one_session_exactly():
     # Runs against the suite's private tmux server (see tests/conftest.py).
+    # The anchor keeps that server up: killing its last session shuts it down,
+    # and a has-session racing the shutdown fails with "server exited
+    # unexpectedly" (seen on Linux CI) instead of reporting the session gone.
+    sm.tmux_create_session("sh_exact_anchor", "sleep 60")
     sm.tmux_create_session("sh_exact_10", "sleep 60")
     try:
         assert sm.tmux_session_exists("sh_exact_10") is True
@@ -268,9 +272,11 @@ def test_tmux_targets_match_one_session_exactly():
         sm.tmux_kill_session("")
         assert sm.tmux_session_exists("sh_exact_10") is True
         sm.tmux_send_keys("sh_exact_10", "true")
+        sm.tmux_kill_session("sh_exact_10")
+        assert sm.tmux_session_exists("sh_exact_10") is False
     finally:
         sm.tmux_kill_session("sh_exact_10")
-    assert sm.tmux_session_exists("sh_exact_10") is False
+        sm.tmux_kill_session("sh_exact_anchor")
 
 
 def test_reconcile_tmux_marks_crashed_when_registry_alive_but_tmux_missing(

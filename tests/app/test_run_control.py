@@ -444,6 +444,45 @@ def test_crashed_main_session_is_not_restarted_without_explicit_stop(tmp_path, m
     assert decision.targets[0].action == "create_and_send"
 
 
+def test_work_blocked_on_a_crashed_session_warns_once_with_recovery_commands(
+    tmp_path, monkeypatch, capsys
+):
+    # Without this warning the daemon only logs "replaying N queued triggers"
+    # every poll, and the reason nothing starts is visible only under --debug.
+    from sciencehands.app import app as daemon
+    from sciencehands.app import session_manager as sm
+
+    monkeypatch.setattr(daemon, "DEBUG", False)
+    monkeypatch.setattr(daemon, "_recovery_warned", set())
+    registry = sm.SessionRegistry(path=tmp_path / "sessions.json")
+    manager = sm.SessionManager("coadvisor", registry=registry, max_cosolvers=2)
+    session = _session(
+        manager._main_session_id(REPO), role=AgentRole.COADVISOR, status=SessionStatus.CRASHED,
+    )
+    registry.register(session)
+
+    for _ in range(2):  # two polls replaying the same parked trigger
+        dispatch_triggers([_trigger()], manager, "runner.py", False, "default.yaml", "default")
+
+    out = capsys.readouterr().out
+    assert out.count(f"warning: {session.session_id} is crashed") == 1
+    assert f"sciencehands stop --repo {REPO}\n" in out
+    assert f"control: stopped {session.session_id}" in out
+    assert f"sciencehands resume --repo {REPO}\n" in out
+    assert [t["key"] for t in control.read_spool(REPO)] == ["k7"]
+
+
+def test_recovery_commands_scope_to_the_issue_and_name_swe_sessions():
+    assert control.recovery_commands(
+        REPO, "sh_swe_o__r__issue3", issue_number=3, role="swe-agent",
+    ) == [
+        f"sciencehands stop --repo {REPO} --issue 3",
+        "# Wait for the poller to log: control: stopped sh_swe_o__r__issue3",
+        f"sciencehands resume --repo {REPO} --issue 3",
+        f"sciencehands resume --repo {REPO} --session-id sh_swe_o__r__issue3",
+    ]
+
+
 def test_crashed_cosolver_is_not_replayed_by_a_new_delegation(tmp_path):
     from sciencehands.app import session_manager as sm
 

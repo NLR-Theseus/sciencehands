@@ -51,6 +51,14 @@ class SessionHeld(RuntimeError):
     pass
 
 
+class RecoveryRequired(SessionHeld):
+    """A prior session cannot relaunch until the operator stops and resumes it."""
+
+    def __init__(self, message: str, session: "AgentSession") -> None:
+        super().__init__(message)
+        self.session = session
+
+
 def _check_relaunch(prior: "AgentSession", state: "control.ControlState") -> None:
     """Raise SessionHeld unless ``prior`` may be relaunched now.
 
@@ -65,9 +73,10 @@ def _check_relaunch(prior: "AgentSession", state: "control.ControlState") -> Non
         return
     if prior.status is SessionStatus.CRASHED and sid in state.stopped_sessions:
         return
-    raise SessionHeld(
+    raise RecoveryRequired(
         f"{sid} is {prior.status.value} without explicit resume "
-        "eligibility; stop/recover the session before routing new work"
+        "eligibility; stop/recover the session before routing new work",
+        prior,
     )
 
 def _dbg(msg: str) -> None:

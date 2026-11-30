@@ -73,6 +73,7 @@ from sciencehands.app.control import (
     known_repos,
     last_active_repo,
     read_control,
+    recovery_commands,
     remember_repo,
     set_mode,
     spool_depth,
@@ -177,21 +178,14 @@ def _warn_if_crashed_sessions_need_recovery(repo: str, issue: int | None) -> Non
             or sid in state.stopped_sessions
         ):
             continue
-        number = session.get("issue_number")
-        scope = f" --issue {number}" if number is not None else ""
-        resume = f"sciencehands resume --repo {repo}{scope}"
-        if session.get("role") == "swe-agent":
-            resume += (
-                f"\n  sciencehands resume --repo {repo} "
-                f"--session-id {shlex.quote(sid)}"
-            )
+        commands = recovery_commands(
+            repo, sid, issue_number=session.get("issue_number"), role=session.get("role", ""),
+        )
         print(
             f"\nwarning: {sid} is crashed and has no resume eligibility; "
             "this resume request will not restart it.\n"
             "To authorize recovery:\n"
-            f"  sciencehands stop --repo {repo}{scope}\n"
-            f"  # Wait for the poller to log: control: stopped {sid}\n"
-            f"  {resume}",
+            + "\n".join(f"  {line}" for line in commands),
             file=sys.stderr,
         )
 

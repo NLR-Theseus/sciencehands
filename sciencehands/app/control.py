@@ -40,6 +40,7 @@ import enum
 import hashlib
 import json
 import os
+import shlex
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -510,3 +511,24 @@ def drain_spool(repo: str) -> List[Dict[str, Any]]:
 
 def spool_depth(repo: str) -> int:
     return len(read_spool(repo))
+
+
+def recovery_commands(
+    repo: str, session_id: str, *, issue_number: Optional[int], role: str
+) -> List[str]:
+    """The operator commands that let a crashed session relaunch.
+
+    A crash alone never authorizes a relaunch: the session has to be stopped
+    first, which records it as eligible, and then resumed.
+    """
+    scope = f" --issue {issue_number}" if issue_number is not None else ""
+    commands = [
+        f"sciencehands stop --repo {repo}{scope}",
+        f"# Wait for the poller to log: control: stopped {session_id}",
+        f"sciencehands resume --repo {repo}{scope}",
+    ]
+    if role == "swe-agent":
+        commands.append(
+            f"sciencehands resume --repo {repo} --session-id {shlex.quote(session_id)}"
+        )
+    return commands

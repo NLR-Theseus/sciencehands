@@ -30,10 +30,11 @@ import requests
 from sciencehands import github_host as ghhost
 from sciencehands import paths
 from sciencehands.app import transcript
-from sciencehands.app.data_models import Trigger, SessionStatus, AgentRole
+from sciencehands.app.data_models import AgentSession, Trigger, SessionStatus, AgentRole
 from sciencehands.app import control, file_state
 from sciencehands.github import _strip_token_usage_footer
 from sciencehands.app.session_manager import (
+    RecoveryRequired,
     SessionHeld,
     SessionManager,
     SessionRegistry,
@@ -2017,6 +2018,32 @@ def dispatch_triggers(
             )
 
 
+# (session_id, updated_at) pairs already warned about, so a blocked session is
+# reported once per crash rather than on every poll that replays its work.
+_recovery_warned: set[tuple[str, float]] = set()
+
+
+def _warn_recovery_required(sess: AgentSession) -> None:
+    """Tell the operator, without --debug, that work is parked on a crashed session.
+
+    The daemon never relaunches a crashed session by itself, so its triggers stay
+    queued and replay every poll. Without this the log shows only "replaying N
+    queued triggers" and no session ever starts.
+    """
+    key = (sess.session_id, sess.updated_at)
+    if key in _recovery_warned:
+        return
+    _recovery_warned.add(key)
+    commands = control.recovery_commands(
+        sess.repo, sess.session_id, issue_number=sess.issue_number, role=sess.role.value,
+    )
+    print(
+        f"[{utc_now_iso()}] warning: {sess.session_id} is {sess.status.value}; "
+        "new work for it stays queued until you recover it:\n"
+        + "\n".join(f"  {line}" for line in commands)
+    )
+
+
 def _dispatch_triggers(
     triggers: List[Trigger], session_mgr: SessionManager, runner_script_path: str,
     dry_run: bool, agent_role_config: str, execution_environment: str,
@@ -2036,6 +2063,8 @@ def _dispatch_triggers(
                 trig.repo, [trigger_to_dict(trig)],
                 owner_role=session_mgr.main_role.value,
             )
+            if isinstance(exc, RecoveryRequired):
+                _warn_recovery_required(exc.session)
             dbg(f"trigger {trig.key} awaits explicit session recovery: {exc}")
             continue
 

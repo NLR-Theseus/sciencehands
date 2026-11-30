@@ -1,0 +1,30 @@
+[
+  {
+    "id": "ScienceHands-Coadvisor",
+    "personType": "AI",
+    "advisorIds": ["alice"],
+    "github_id": "",
+    "plan": {
+      "githubBranch": "",
+      "githubIssues": ""
+    },
+    "metadata": {
+      "consultOn": "Team coordination, hypothesis framing, research planning",
+      "knownLimitations": "Cannot run experiments or make final decisions without human sign-off"
+    }
+  },
+  {
+    "id": "alice",
+    "personType": "Human",
+    "advisorIds": [],
+    "github_id": "alice",
+    "plan": {
+      "githubBranch": "",
+      "githubIssues": ""
+    },
+    "metadata": {
+      "consultOn": "",
+      "knownLimitations": ""
+    }
+  }
+]

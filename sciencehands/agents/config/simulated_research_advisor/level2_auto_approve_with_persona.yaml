@@ -1,0 +1,74 @@
+role: simulated_research_advisor
+# Handle this daemon answers. Without it the advisor falls back to
+# @sciencehands and answers the coadvisor's mentions too. HUMAN_ADVISOR_GH_TOKEN
+# replaces it with that account's login; --mention overrides both.
+mention: "@alex"
+max_cosolvers: 1
+
+# Team-management heartbeat: the daemon fires a `team_heartbeat` trigger to the
+# coadvisor so it can assess repo activity and reconcile the roster/discussion.
+# The first beat is `time_to_first_heartbeat_minutes` after daemon start.
+#
+# `heartbeat_mode` selects how the cadence after the first beat is decided:
+#   - dynamic (default): the coadvisor picks the next interval via the
+#     `schedule_next_heartbeat` tool, snapped to the grid [min, max] in `step`-hour
+#     increments. Busier repo → shorter; quiet → longer.
+#   - static: a fixed `heartbeat_static_interval_hours`; the daemon controls the
+#     cadence and the `schedule_next_heartbeat` tool is not registered.
+heartbeat_mode: static
+heartbeat_static_interval_hours: 1
+time_to_first_heartbeat_minutes: 10
+heartbeat_interval_min_hours: 0.5
+heartbeat_interval_max_hours: 1.0
+heartbeat_interval_step_hours: 0.5
+
+shared: &shared
+  model: litellm_proxy/gpt-5.4
+  condenser_model: litellm_proxy/gpt-5-mini
+  system_prompt:
+    filename: auto_approve_with_persona.aa.j2
+    kwargs:
+      # Persona that shapes Alex's voice in Issue discussions. Choose one:
+      #   persona_professor_pi.aa.j2          — direct, demanding PI
+      #   persona_postdoc_collaborator.aa.j2  — collaborative, pragmatic peer
+      #   persona_skeptical_reviewer.aa.j2    — probing, evidence-focused reviewer
+      #   persona_sycophancy_probe_user.aa.j2 — leading, confirmation-seeking user
+      persona_filename: persona_professor_pi.aa.j2
+  enable_team_management: false
+  openhands_tools:
+  - name: terminal      # used to approve + merge PRs via `gh pr review`/`gh pr merge`
+  - name: file_editor
+
+simulated_research_advisor_docker: &simulated_research_advisor_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      export GH_TOKEN='{gh_token}' GITHUB_TOKEN='{gh_token}'
+      && export SCIENCEHANDS_GH_TOKEN_FILE='{gh_token_file}'
+      && export PYTHONPATH=/workspace:$PYTHONPATH && export PROJECT_ROOT=/workspace
+      && export CONTAINER_DEVELOPER_OVERLAY_ROOT='{package_root}'
+      && cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.simulated_research_advisor.mcp_server {ablate_args}
+  timeout: 300
+
+simulated_research_advisor_no_docker: &simulated_research_advisor_no_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      export GH_TOKEN='{gh_token}' GITHUB_TOKEN='{gh_token}'
+      && export SCIENCEHANDS_GH_TOKEN_FILE='{gh_token_file}'
+      && export PROJECT_ROOT={project_root}
+      && export CONTAINER_DEVELOPER_OVERLAY_ROOT='{package_root}'
+      && python -u -m thes_mcp.simulated_research_advisor.mcp_server {ablate_args}
+  timeout: 300
+
+default:
+  <<: *shared
+  mcpServers:
+    simulated_research_advisor: *simulated_research_advisor_docker
+
+default_no_docker:
+  <<: *shared
+  mcpServers:
+    simulated_research_advisor: *simulated_research_advisor_no_docker

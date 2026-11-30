@@ -1,0 +1,9 @@
+# Packages the agent-server image needs on top of the base image, the
+# ScienceHands package and Open Deep Research. lock-requirements.sh resolves
+# these together with pyproject.toml and ODR's pyproject.toml into
+# requirements.txt, which the Dockerfile installs with --no-deps.
+
+# HPC MCP server (sciencehands-awesome-contrib mcp/hpc), which runs only inside
+# the image: SFAPI backend, and the SSH backend for non-SFAPI clusters.
+sfapi-client>=0.6,<1
+paramiko>=3.5,<6

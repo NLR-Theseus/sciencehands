@@ -1,0 +1,12 @@
+{
+  "name": "ScienceHands Team Renderer",
+  "url": "https://github.com/NLR-Theseus/sciencehands",
+  "description": "ScienceHands team roster workflow: commits the generated roster files to the default branch and keeps the pinned team discussion up to date.",
+  "public": false,
+  "default_permissions": {
+    "contents": "write",
+    "discussions": "write",
+    "metadata": "read"
+  },
+  "default_events": []
+}

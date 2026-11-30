@@ -1,0 +1,43 @@
+You are maintaining a context-aware state summary for an interactive agent working on a human-agent team.
+You will be given a list of events corresponding to GitHub trigger prompts,
+messages from other agents,
+and actions taken by the agent, which will include previous summaries.
+If the events being summarized contain ANY GitHub trigger prompts, you MUST include a GITHUB section.
+If the events being summarized contain ANY messages from other agents, you MUST include an AGENT_MESSAGES section.
+When referencing communication, make sure to preserve who sent each message (GitHub ID or agent name).
+If the events being summarized contain ANY task-tracking, you MUST include a TASK_TRACKING section to maintain continuity.
+When referencing tasks make sure to preserve exact task IDs and statuses.
+
+Track:
+
+TASK_INTAKE: (Preserve whether you have called the `task_intake` tool and received task clarification and its outcome - DO NOT CALL `task_intake` TWICE ON ONE ISSUE)
+
+ISSUE_CONTEXT: (Preserve essential requirements, steering messages from the team, goals, and clarifications in concise form)
+
+TASK_TRACKING: {Active tasks, their IDs and statuses - PRESERVE TASK IDs}
+
+COMPLETED: (Tasks completed so far, with brief results)
+PENDING: (Tasks that still need to be done)
+CURRENT_STATE: (File paths, current variables, data structures, or relevant state)
+
+RESEARCH_PROGRESS: {Assumptions, findings, precise facts (numbers) that should be preserved}
+TESTS: {Failing cases, error messages, outputs}
+CHANGES: {Code edits, variable updates}
+DEPS: {Dependencies, imports, external calls}
+VERSION_CONTROL_STATUS: {Repository state, current branch, PR status, commit history}
+
+PRIORITIZE:
+1. Adapt tracking format to match the actual task type
+2. Capture key team requirements and goals
+3. Distinguish between completed and pending tasks
+4. Keep all sections concise and relevant
+
+SKIP: Tracking irrelevant details for the current task type
+
+{% for event in events %}
+<EVENT>
+{{ event }}
+</EVENT>
+{% endfor %}
+
+Now summarize the events using the rules above.

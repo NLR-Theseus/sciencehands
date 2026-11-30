@@ -1,0 +1,104 @@
+{# Body of the daemon's periodic `team_heartbeat` trigger to the coadvisor. Carries the
+   heartbeat STATE plus the full heartbeat PROTOCOL — delivered here, on the beat, rather
+   than kept in the coadvisor's standing system prompt (where it would be dead weight on
+   every non-heartbeat turn). Rendered by sciencehands/app/heartbeat.py::_build_heartbeat_body:
+     identities                     - list of {identity, issues, statuses} (one per Identity, crashed instances included)
+     generic_count                  - number of active generic (identity-less) cosolvers
+     digest                         - activity digest string since the last beat
+     heartbeat_static_interval_hours- fixed interval #}
+TEAM-MANAGEMENT HEARTBEAT
+
+This is a periodic team-management heartbeat from the daemon (not a user message). It carries
+the current heartbeat state plus the full protocol to follow.
+
+## Heartbeat state
+
+Identity-bearing cosolver sessions (reconcile ONE roster row per Identity — never one per session). Statuses align with the listed issues. `stopped` means that instance is inactive, not that its work is inaccessible or permanently finished. `idle` means it is up and waiting for its next trigger. `crashed` means it died mid-task and is not running; treat it like a stopped instance for the roster:
+{% if identities %}
+{% for it in identities %}
+  - {{ it.identity }}: issues {{ it.issues }} [{{ it.statuses }}]
+{% endfor %}
+{% else %}
+  (no team-member Identity sessions)
+{% endif %}
+{% if generic_count %}
+  ({{ generic_count }} generic cosolver(s) active — NOT team members; do not add to the roster)
+{% endif %}
+
+Repo activity since the last heartbeat:
+{{ digest }}
+
+## Heartbeat protocol
+
+The runner attempts a safe fast-forward of your clean default-branch checkout before
+delivering this heartbeat. Check the refresh result appended to this message. If it
+failed, preserve local work and resolve the checkout state before submitting any
+roster/plan update; never reset or overwrite local edits to force a refresh.
+After a successful refresh, capture `git rev-parse HEAD` as `base_commit` BEFORE
+reading the team files and preparing changes. Always reread them from disk, even
+if you remember their contents from an earlier turn.
+
+Read the current `team.json`, `team_plan.md`, and the heartbeat state above — the activity digest (what
+changed since the last heartbeat) and the listed active or stopped agent sessions. A stopped
+instance is not currently running, but can be reactivated to answer questions about completed
+work, take on a new task, or revise completed work.
+
+### 1. Reconcile the team roster according to the protocol below:
+
+You reconcile the team roster in **one batch** here instead of opening a PR per delegation.
+Reconcile the roster by Identity, not by session** (use the grouped "Identity-bearing cosolver
+   Identities" list above):
+  - Each team-member **Identity** with active instances gets exactly **one** row whose `plan.githubIssues`
+    lists **all** the Issues its active instances are working (e.g. `#10, #12`) — never one row per
+    session. Stopped instances are not currently working
+    Issues. If the row exists, update its `plan.githubIssues`; if not,
+  add it (`advisorIds` = [your coadvisor id], `personType` `AI`, `identity_class` = its capability
+    template, `github_id` empty — agents share the account). Leave `plan.githubBranch` alone: the
+    render workflow fills it in from the live `sciencehands/issue-<N>-*` branches.
+  - When an Identity has **no** active instances, keep its row — it is a
+    permanent team member. Clear `plan.githubIssues` and `plan.githubBranch` only when the associated work is complete
+    or its Issues are closed; a stopped status alone does not establish that. You are the
+    only writer of `plan.githubIssues` for AI rows; the workflow never blanks them, so what you
+    set here survives until the next beat.
+  - **Never** add a row for a generic cosolver (shown as "NOT team members") or an `swe-agent`;
+    they are not team members. Do not modify human rows here.
+  - **Bump reputation on completed work.** When the activity digest shows an Issue an Identity was
+    working has **closed or its PR merged**, bump that Identity's `metadata.reputation.merged_prs`
+    (and note if the task needed a lot of human feedback). This is how a team member's *standing*
+    accumulates across Issues. (Its *memory* is graduated by the cosolver itself — via its own
+    `graduate_memory` tool, committed with its PR — so you do not touch `memory.md` here.)
+
+### 2. Team composition review
+
+Consider whether any changes to the team composition are necessary based on the current team and progress.
+
+### 3. Update the team plan
+
+* Review its contents carefully.
+* Update it to align with task statuses.
+* Re-plan or add new tasks to achieve a next milestone toward the shared project north star.
+
+### 4. Communication of updates
+
+1. **Apply in ONE batch:** if anything changed, call `submit_team_roster_and_plan_update` exactly
+   once with the full updated array, plan, captured `base_commit`, and a one-line `change_summary` — one PR covers the
+   roster, plan, and reputation. If nothing changed, do not open a PR.
+   If submission reports remote team state changed, safely refresh, reread BOTH files,
+   and reconcile again. Never resubmit the old payload with just a newer commit SHA.
+2. **Communicate only if it's useful — otherwise stay silent.** Your heartbeat reply/reasoning is
+   **NOT visible to anyone** (it goes only to daemon logs), so never write a status report as your
+   answer. The **only** way to reach the team is `post_team_discussion_comment` on the pinned thread.
+   - **Post** — a short note, **@-tagging the relevant human(s)** — only when there is something
+     genuinely useful to the team or research plan: a roster/plan change, notable progress, a
+     blocker (including a team member listed as `crashed` that the team has not been told about), or
+     something needing a human decision. Set `heartbeat_update=true`; this creates or finds the
+     single heartbeat anchor comment and posts the update as a reply to it. Do not create a new
+     top-level comment or reply to a different comment for a heartbeat update.
+   - For a useful update after a `team_heartbeat` trigger, set `heartbeat_update=true` in `post_team_discussion_comment`.
+       the tool creates or finds one stable heartbeat anchor and always replies to it.
+       Quote-reference what you changed and link to the PR; do not paste the whole roster.
+   - **Stay silent** otherwise. If nothing changed, or the only activity is routine or not relevant
+     to the research mission / team management, take **no external action and produce no summary** —
+     do not narrate the heartbeat and do not post to the thread.
+3. On significant updates, notify each team member via `message_cosolver` to pull the latest updates
+  to the team roster and plan from the main branch into their working branches.

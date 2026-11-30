@@ -1,0 +1,103 @@
+
+[build-system]
+requires = ["setuptools>=78.1.1", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sciencehands"
+version = "0.1.0"
+description = "Sciencehands: An Asynchronous Collaboration Platform for Human-Science Assistant Teams"
+readme = "README.md"
+license = "BSD-3-Clause"
+requires-python = ">=3.12,<3.14"
+classifiers = [
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+]
+
+# Runtime dependencies: only what the `sciencehands` package itself needs.
+# Each is a compatible range (lower bound .. next major); uv.lock records the
+# exact versions that are tested, so install with `uv sync` to get them. Exact
+# pins (==, @commit) are reserved for packages where a newer release is known
+# to break us. The agent-server image adds more on top: see
+# docker/requirements.in.
+dependencies = [
+  "boto3>=1.28.57,<2",  # LiteLLM needs it for bedrock/ models
+  # 3.0.2 is what the pinned OpenHands SDK works with; newer releases broke
+  # the agent-server image (d5d4db4e).
+  "fastmcp==3.0.2",
+  "jinja2>=3.1.6,<4",
+  "litellm>=1.80,<2",
+  "omegaconf>=2.3.0,<3",
+  "openhands-agent-server @ git+https://github.com/OpenHands/software-agent-sdk@bde31c450afbf9576a1415ac0ded57fbcd46190f#subdirectory=openhands-agent-server",
+  "openhands-sdk @ git+https://github.com/OpenHands/software-agent-sdk@bde31c450afbf9576a1415ac0ded57fbcd46190f#subdirectory=openhands-sdk",
+  "openhands-tools @ git+https://github.com/OpenHands/software-agent-sdk@bde31c450afbf9576a1415ac0ded57fbcd46190f#subdirectory=openhands-tools",
+  "openhands-workspace @ git+https://github.com/OpenHands/software-agent-sdk@bde31c450afbf9576a1415ac0ded57fbcd46190f#subdirectory=openhands-workspace",
+  "pydantic>=2.11,<3",
+  "pyjwt[crypto]>=2.10,<3",  # GitHub App JWTs (RS256)
+  "python-dotenv>=1.0,<2",
+  "pyyaml>=6.0.2,<7",
+  "requests>=2.32.5,<3",
+  "rich>=13.7,<15",
+]
+
+[project.optional-dependencies]
+# Lets `litellm --config ...` run its proxy from this venv. The README's
+# recommended route is a separate `uv tool install "litellm[proxy]"`, which
+# does not need these.
+proxy = [
+  "apscheduler>=3.11.2,<4",
+  "fastapi-sso>=0.21.0,<1",
+  "PyNaCl>=1.5,<2",
+  "uvloop>=0.22.1,<1; sys_platform != 'win32'",
+]
+
+[project.scripts]
+# Puts a `sciencehands` executable in the venv's bin
+sciencehands = "sciencehands.cli:main"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.4,<10",
+]
+# Documentation site: `uv sync --group docs`, then `zensical serve`.
+docs = [
+  "mkdocstrings-python>=2.0.5,<3",
+  "zensical>=0.0.24,<0.1",
+]
+
+[tool.pytest.ini_options]
+addopts = "-p no:libtmux --strict-markers"
+markers = [
+  "integration: Tests that rely on external services or system integrations.",
+  "docker: Tests that require a running Docker daemon or container runtime.",
+  "network: Tests that require network connectivity or local service endpoints.",
+  "llm: Tests that require an LLM provider, proxy, or related credentials.",
+  "slow: Tests that are intentionally long-running.",
+]
+
+[tool.setuptools]
+packages = [
+  "sciencehands", "sciencehands.app", "sciencehands.tools", "sciencehands.viewer",
+  "thes_mcp",
+  "thes_mcp.coadvisor",
+  "thes_mcp.cosolver",
+  "thes_mcp.shared",
+  "thes_mcp.simulated_research_advisor",
+  "thes_mcp.swe_agent",
+]
+include-package-data = true
+
+[tool.setuptools.package-data]
+sciencehands = [
+  "agents/config/**/*",
+  "agents/prompts/**/*",
+  "skills/**/*",
+  "app/github_app_manifest.json",
+  "app/team_render_app_manifest.json",
+  # `include-package-data = true` already ships everything under a declared
+  # package, so these globs are belt-and-braces: they document what is read at
+  # runtime and keep working if that flag is ever turned off.
+  "team/scaffold/**/*",
+]

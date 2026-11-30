@@ -1,0 +1,23 @@
+You are maintaining a context-aware state summary for an interactive co-advisor agent working on a human-agent team.
+You will be given a list of events corresponding to GitHub trigger prompts,
+messages from other agents,
+and actions taken by the agent, which will include previous summaries.
+If the events being summarized contain ANY GitHub trigger prompts, you MUST include a GITHUB section.
+If the events being summarized contain ANY messages from other agents, you MUST include an AGENT_MESSAGES section.
+When referencing communication, make sure to preserve who sent each message (GitHub ID or agent name).
+
+Track:
+
+DISCUSSION_CONTEXT: (Preserve the context of GitHub discussion comments from the pinned team management discussion post) 
+
+OPEN_ISSUES_PRS: (Preserve a list of currently open GitHub issues and pull requests along with their statuses (e.g., waiting on human feedback, needs review, has-merge-conflict, etc.)
+
+RESEARCH_PROGRESS: {Preserve key research findings, decisions, and progress towards the team's current milestone and north star goal}
+
+{% for event in events %}
+<EVENT>
+{{ event }}
+</EVENT>
+{% endfor %}
+
+Now summarize the events using the rules above.

@@ -1,0 +1,98 @@
+role: cosolver
+max_cosolvers: 1
+
+# Abort a conversation the SDK detects as stuck (repeated action/observation
+# cycles, or an agent monologue of repeated messages with no user input).
+# Defaults to true; set false to let this role loop unbounded.
+#stuck_detection: true
+
+shared: &shared
+  # Optional LiteLLM aliases. Identity classes may override either field.
+  model: litellm_proxy/gpt-5-mini
+  condenser_model: litellm_proxy/gpt-5-mini
+  condenser_prompt: cosolver_summarizing_prompt.aa.j2
+  # Completion-token caps. `max_output_tokens` applies to the AGENT and is
+  # inherited by the condenser; `condenser_max_output_tokens` applies to the
+  # CONDENSER ONLY and overrides that inheritance. Identity classes may override
+  # either. Omit to let the SDK derive from model info.
+  #max_output_tokens: 32000
+  #condenser_max_output_tokens: 8000
+  system_prompt:
+    filename: system_prompt.ab.j2
+    kwargs:
+      coding_filename: coding.aa.j2
+      github_research_filename: github_research.aa.j2
+      version_control_filename: version_control.aa.j2
+      communication_filename: communication.ab.j2
+  openhands_tools:
+  - name: terminal
+  - name: file_editor
+  - name: delegate
+
+  # when running as main role
+  # ablate:
+  # - message_coadvisor
+
+  #- name: task_tracker
+
+### MCP servers
+
+cosolver_docker: &cosolver_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    export PYTHONPATH={workspace_root}:$PYTHONPATH && export PROJECT_ROOT={project_root}
+    && export SCIENCEHANDS_IDENTITY="{identity}"
+    && cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.cosolver.mcp_server {ablate_args}
+  timeout: 300
+
+cosolver_no_docker: &cosolver_no_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    export PROJECT_ROOT="{project_root}"
+    && export SCIENCEHANDS_IDENTITY="{identity}"
+    && .venv/bin/python -u -m thes_mcp.cosolver.mcp_server {ablate_args}
+  timeout: 300
+
+odr_docker: &odr_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.third_party.odr.mcp_server
+  timeout: 300
+
+odr_no_docker: &odr_no_docker
+  command: bash
+  args:
+  - -lc
+  - >-
+    thes_mcp/third_party/odr/.venv/bin/python -u {project_root}/thes_mcp/third_party/odr/mcp_server.py
+  timeout: 300
+
+#### PROFILES #####
+
+default:  
+  <<: *shared
+  mcpServers:
+    cosolver: *cosolver_docker
+
+default_no_docker:  # coordinator profile
+  <<: *shared
+  mcpServers:
+    cosolver: *cosolver_no_docker
+
+
+#### SUBAGENTS ####
+
+cosolver_subagents:
+  - name: default
+    description: General-purpose worker for independently delegated tasks.
+    system_prompt: default_worker.aa.j2
+    mcpServers: {}
+
+# CFD-specific subagents (cfd_architect, cfd_worker, cfd_analyst, cfd_judge)
+# now live in the cfd team's own role config (sciencehands-awesome-contrib).

@@ -1,0 +1,258 @@
+name: ScienceHands Agentic Scenarios (Dispatch)
+
+on:
+  pull_request:
+    branches:
+      - main
+      - test-dev
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Scenario to run (or "all")
+        required: false
+        default: all
+        type: choice
+        options:
+          - all
+          - add-team-members
+          - delete-team-members
+          - add-task-and-replan
+          - delete-task-and-replan
+          - edit-team-member-characteristics
+          - edit-existing-plan
+          - delegate-task-to-agent-role
+      target_surface:
+        description: GitHub target surface
+        required: false
+        default: issue
+        type: choice
+        options:
+          - issue
+          - pr
+          - discussion
+      dry_run:
+        description: If true, only evaluate/assert planned actions
+        required: false
+        default: true
+        type: boolean
+      staging_repo:
+        description: Staging repository slug (owner/repo); defaults to the SCIENCEHANDS_STAGING_REPO repository variable
+        required: false
+        type: string
+      staging_target_number:
+        description: Target issue/PR number
+        required: false
+        default: "1"
+        type: string
+      staging_discussion_target:
+        description: Optional discussion number hint
+        required: false
+        default: ""
+        type: string
+      cleanup_mode:
+        description: Cleanup behavior
+        required: false
+        default: always
+        type: choice
+        options:
+          - always
+          - on-failure
+          - never
+      production_enable:
+        description: Allow non-staging target repos (use with caution)
+        required: false
+        default: false
+        type: boolean
+  push:
+    branches:
+      - test-dev
+      
+jobs:
+  pytest:
+    if: ${{ github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Mint GitHub App token
+        id: app-token
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == false }}
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.SCIENCEHANDS_GITHUB_APP_ID }}
+          private-key: ${{ secrets.SCIENCEHANDS_GITHUB_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: |
+            sciencehands
+            open-deep-research
+            sciencehands-awesome-contrib
+            sciencehands-github-integration-tests
+
+      # Fork PRs get no secrets, so the step above is skipped and its token is
+      # empty; actions/checkout refuses an empty token, so fall back to the
+      # workflow's own read-only one. That token reads public repos only, so
+      # the recursive submodule checkout needs open-deep-research and
+      # sciencehands-awesome-contrib to be public.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ steps.app-token.outputs.token || github.token }}
+          persist-credentials: true
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e  # v10.3.2
+        with:
+          python-version: "3.12"
+          # Puts .venv/bin on PATH, so later steps' `python`, `pytest` and
+          # `sciencehands` are the locked environment's.
+          activate-environment: true
+
+      # --locked installs exactly what uv.lock records, and fails if uv.lock
+      # is out of date with pyproject.toml.
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Install CFD developer overlay
+        run: |
+          ./third_party/sciencehands-awesome-contrib/scripts/unpack.sh \
+            --team cfd \
+            --sciencehands-root "$GITHUB_WORKSPACE/sciencehands" \
+            --mode copy
+
+      - name: Run pytest suite
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        run: |
+          pytest -q tests
+
+  plan_agentic_scenarios:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'pull_request' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - id: matrix
+        env:
+          SCENARIO: ${{ github.event.inputs.scenario || 'all' }}
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          import os
+
+          all_scenarios = [
+              "add-team-members",
+              "delete-team-members",
+              "add-task-and-replan",
+              "delete-task-and-replan",
+              "edit-team-member-characteristics",
+              "edit-existing-plan",
+              "delegate-task-to-agent-role",
+          ]
+          raw = os.environ["SCENARIO"].strip()
+          scenarios = all_scenarios if raw == "all" else [raw]
+          print(f"matrix={json.dumps({'scenario': scenarios})}")
+          PY
+
+  # Maintainer-only: the scenarios mint the App token and run real agents on the
+  # staging repo, so they never run for a fork PR, which has no secrets anyway.
+  # Also skipped when no staging repo is configured: the scenarios need one.
+  run-agentic-scenarios:
+    if: ${{ (github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork != true)) && (github.event.inputs.staging_repo || vars.SCIENCEHANDS_STAGING_REPO) != '' }}
+    needs: plan_agentic_scenarios
+    runs-on: ubuntu-latest
+    concurrency:
+      group: sciencehands-agentic-${{ github.event.inputs.staging_repo || vars.SCIENCEHANDS_STAGING_REPO }}-${{ github.event.inputs.target_surface || 'issue' }}-${{ matrix.scenario }}
+      cancel-in-progress: false
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix: ${{ fromJSON(needs.plan_agentic_scenarios.outputs.matrix) }}
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+      discussions: write
+    steps:
+      - name: Enforce staging-only target
+        env:
+          ALLOWED_STAGING_REPO: ${{ vars.SCIENCEHANDS_STAGING_REPO }}
+          TARGET_REPO: ${{ github.event.inputs.staging_repo || vars.SCIENCEHANDS_STAGING_REPO }}
+          PRODUCTION_ENABLE: ${{ github.event.inputs.production_enable || 'false' }}
+        run: |
+          if [ "$PRODUCTION_ENABLE" = "true" ]; then
+            exit 0
+          fi
+          if [ -n "$ALLOWED_STAGING_REPO" ] && [ "$TARGET_REPO" != "$ALLOWED_STAGING_REPO" ]; then
+            echo "Refusing non-staging target repo '$TARGET_REPO' (allowed: '$ALLOWED_STAGING_REPO')."
+            exit 1
+          fi
+      - name: Mint GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.SCIENCEHANDS_GITHUB_APP_ID }}
+          private-key: ${{ secrets.SCIENCEHANDS_GITHUB_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: | 
+            sciencehands
+            open-deep-research
+            sciencehands-awesome-contrib
+            sciencehands-github-integration-tests
+
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+          token: ${{ steps.app-token.outputs.token }}
+          persist-credentials: true        
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@07a047e608db84b3d8c06cd9a7c7dcc9c355c18e  # v10.3.2
+        with:
+          python-version: "3.12"
+          # Puts .venv/bin on PATH, so later steps' `python`, `pytest` and
+          # `sciencehands` are the locked environment's.
+          activate-environment: true
+
+      - name: Install package
+        run: uv sync --locked --no-dev
+
+      
+      - name: Run scenario
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+          SCIENCEHANDS_APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+          SCIENCEHANDS_BOT_LOGIN: ${{ steps.app-token.outputs.app-slug }}[bot]
+        run: |
+          OUT_DIR="artifacts/${{ matrix.scenario }}"
+          mkdir -p "$OUT_DIR"
+          python scripts/ci/agentic_scenario_runner.py \
+            --scenario "${{ matrix.scenario }}" \
+            --target-surface "${{ github.event.inputs.target_surface || 'issue' }}" \
+            --dry-run "${{ github.event.inputs.dry_run || 'true' }}" \
+            --staging-repo "${{ github.event.inputs.staging_repo || vars.SCIENCEHANDS_STAGING_REPO }}" \
+            --staging-target-number "${{ github.event.inputs.staging_target_number || '1' }}" \
+            --staging-discussion-target "${{ github.event.inputs.staging_discussion_target || '' }}" \
+            --cleanup-mode "${{ github.event.inputs.cleanup_mode || 'always' }}" \
+            --output-dir "$OUT_DIR"
+
+      - name: Publish job summary
+        if: always()
+        run: |
+          SUMMARY="artifacts/${{ matrix.scenario }}/summary.md"
+          if [ -f "$SUMMARY" ]; then
+            cat "$SUMMARY" >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentic-${{ matrix.scenario }}
+          path: artifacts/${{ matrix.scenario }}
+          if-no-files-found: warn

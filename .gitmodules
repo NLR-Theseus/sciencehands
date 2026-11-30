@@ -1,0 +1,7 @@
+[submodule "thes_mcp/third_party/odr"]
+	path = thes_mcp/third_party/odr
+	url = https://github.com/NLR-Theseus/open-deep-research.git
+	branch = main
+[submodule "third_party/sciencehands-awesome-contrib"]
+	path = third_party/sciencehands-awesome-contrib
+	url = https://github.com/NLR-Theseus/sciencehands-awesome-contrib.git

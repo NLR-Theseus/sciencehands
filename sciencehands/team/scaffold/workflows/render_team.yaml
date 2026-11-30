@@ -1,0 +1,156 @@
+name: Render team diagram
+on:
+  push:
+    # The job below filters push events to the default branch while still
+    # allowing repositories whose default branch is not named "main".
+    paths:
+      - team.json
+      - team_plan.md
+      - scripts/render_team_md.py
+      - scripts/sync_team_discussion.py
+      - scripts/sync_issue_assignments.py
+      - .github/workflows/render_team.yaml
+  # Re-sync the Issues column whenever a team member is (un)assigned an issue,
+  # or an issue opens/closes (open-only filter means state changes matter).
+  issues:
+    types: [assigned, unassigned, closed, reopened, deleted, transferred]
+  # A cosolver's work branch appears/disappears outside any push to the default
+  # branch, so refresh the Branch column when refs come and go.
+  create:
+  delete:
+  workflow_dispatch:
+# The job's own GITHUB_TOKEN only checks out the repo and reads issues; pushes
+# and discussion updates use the Team Renderer App's token.
+permissions:
+  contents: read
+  issues: read
+# Serialize runs on the same branch. The workflow pushes generated files back to
+# the branch (and its own push of team.json re-fires the workflow), so overlapping
+# runs would race and get non-fast-forward "fetch first" push rejections. Queue
+# instead of cancelling so an in-flight run finishes its push cleanly; GitHub keeps
+# at most one pending run per group, so this can't pile up.
+concurrency:
+  group: render-team-${{ github.repository }}-${{ github.event.repository.default_branch }}
+  cancel-in-progress: false
+jobs:
+  render-team:
+    # Also skip the `create` event for the setup branch itself. That run starts
+    # before the setup PR is merged, checks out the default branch, and finds none
+    # of the scripts there yet, so it can only fail.
+    if: ${{ (github.event_name != 'push' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)) && github.ref != 'refs/heads/sciencehands/team-setup' }}
+    runs-on: ubuntu-latest
+    # Every push and discussion update uses a token for the Team Renderer App,
+    # minted from the TEAM_RENDER_APP_ID / TEAM_RENDER_APP_PRIVATE_KEY Actions
+    # secrets. `secrets.*` reads repository and organization secrets alike: in an
+    # org they are set once at org level; on a personal account, on the repo.
+    # `sciencehands github-app create --renderer` creates the App and sets them.
+    # The App is on the branch ruleset's bypass list (added by the ScienceHands
+    # daemon at init); the agent account is not, so it still needs PR approval.
+    env:
+      HAS_RENDER_APP: ${{ secrets.TEAM_RENDER_APP_ID != '' && secrets.TEAM_RENDER_APP_PRIVATE_KEY != '' }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          # Don't persist the default GITHUB_TOKEN as a git credential: its
+          # http.extraheader overrides the renderer-App token in our push URLs,
+          # so pushes would otherwise authenticate as github-actions[bot] (which
+          # is NOT on the ruleset bypass) and get rejected.
+          persist-credentials: false
+      - name: Require the Team Renderer App
+        if: ${{ env.HAS_RENDER_APP != 'true' }}
+        run: |
+          echo "::error::TEAM_RENDER_APP_ID and TEAM_RENDER_APP_PRIVATE_KEY are not set. Run 'sciencehands github-app create --renderer --repo ${{ github.repository }} --host ${GITHUB_SERVER_URL#https://}' to create the Team Renderer App and set them."
+          exit 1
+      - name: Mint renderer token (GitHub App)
+        id: render-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: ${{ secrets.TEAM_RENDER_APP_ID }}
+          private-key: ${{ secrets.TEAM_RENDER_APP_PRIVATE_KEY }}
+      - name: Ensure python3
+        # GitHub-hosted runners ship python3; a minimal self-hosted runner image
+        # (common on GitHub Enterprise Server) may not. The scripts below need only
+        # the standard library, so the distro package is enough.
+        run: |
+          if command -v python3 >/dev/null 2>&1; then
+            python3 --version
+          elif command -v apt-get >/dev/null 2>&1 && command -v sudo >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq python3
+            python3 --version
+          else
+            echo "::error::python3 is not installed on this runner and could not be installed; add it to the runner image"
+            exit 1
+          fi
+      - name: Ensure team_plan.md exists
+        # The discussion sync prepends team_plan.md to the body. Guarantee the
+        # file exists (blank is fine) so neither the script nor downstream
+        # readers have to special-case missing input.
+        run: |
+          if [ ! -f team_plan.md ]; then
+            : > team_plan.md
+            echo "Created blank team_plan.md"
+          fi
+      - name: Sync issue assignments and work branches into team.json
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: python3 scripts/sync_issue_assignments.py
+      - name: Render TEAM.md
+        run: python3 scripts/render_team_md.py team.json TEAM.md "${{ github.repository }}"
+      - name: Commit generated files
+        env:
+          # The renderer App, which is on the ruleset bypass list.
+          GH_PUSH_TOKEN: ${{ steps.render-token.outputs.token }}
+        run: |
+          # Stage first so a newly-created (untracked) team_plan.md is detected;
+          # plain `git diff --quiet` ignores untracked files.
+          git add team.json TEAM.md team_plan.md
+          if git diff --cached --quiet; then
+            echo "team.json, TEAM.md, team_plan.md are up to date"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update team roster, plan, and issue assignments"
+          # Push with a fetch+rebase retry so a concurrent push to the branch
+          # (a queued run, or a human merge) doesn't fail us with "fetch first".
+          PUSH_URL="https://x-access-token:${GH_PUSH_TOKEN}@${GITHUB_SERVER_URL#https://}/${{ github.repository }}.git"
+          for attempt in 1 2 3; do
+            git push "$PUSH_URL" "HEAD:${{ github.event.repository.default_branch }}" && exit 0
+            echo "push rejected (attempt $attempt); rebasing on latest ${{ github.event.repository.default_branch }}…"
+            git fetch "$PUSH_URL" "${{ github.event.repository.default_branch }}" || true
+            git rebase FETCH_HEAD || { git rebase --abort || true; }
+          done
+          echo "::error::could not push generated files after 3 attempts"; exit 1
+      - name: Sync pinned team discussion
+        env:
+          # The renderer App needs Discussions: read and write, accepted on its
+          # installation, or this step fails on discussionCategories.
+          GITHUB_TOKEN: ${{ steps.render-token.outputs.token }}
+          TEAM_DISCUSSION_CATEGORY: General
+          TEAM_DISCUSSION_TITLE: Team Roster and Discussion
+        run: python3 scripts/sync_team_discussion.py
+
+      - name: Commit discussion state if changed
+        env:
+          GH_PUSH_TOKEN: ${{ steps.render-token.outputs.token }}
+        run: |
+          git add .github/team-discussion.json
+          # Use --cached so newly-created (untracked) state files are detected too;
+          # a plain `git diff` ignores untracked files and would skip the first commit.
+          if git diff --cached --quiet; then
+            echo "Discussion state unchanged"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: record team discussion id"
+          # Same fetch+rebase retry as the generated-files push above.
+          PUSH_URL="https://x-access-token:${GH_PUSH_TOKEN}@${GITHUB_SERVER_URL#https://}/${{ github.repository }}.git"
+          for attempt in 1 2 3; do
+            git push "$PUSH_URL" "HEAD:${{ github.event.repository.default_branch }}" && exit 0
+            echo "push rejected (attempt $attempt); rebasing on latest ${{ github.event.repository.default_branch }}…"
+            git fetch "$PUSH_URL" "${{ github.event.repository.default_branch }}" || true
+            git rebase FETCH_HEAD || { git rebase --abort || true; }
+          done
+          echo "::error::could not push discussion state after 3 attempts"; exit 1

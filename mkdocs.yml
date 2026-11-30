@@ -1,0 +1,79 @@
+site_name: ScienceHands
+site_description: Documentation for the ScienceHands platform.
+site_author: Theseus Team
+site_url: https://nlr-theseus.github.io/sciencehands/
+
+repo_name: NLR-Theseus/sciencehands
+repo_url: https://github.com/NLR-Theseus/sciencehands/
+
+theme:
+  name: material
+  features:
+      - navigation.sections  # Sections are included in the navigation on the left.
+      - toc.integrate  # Table of contents is integrated on the left; does not appear separately on the right.
+      - header.autohide  # header disappears as you scroll
+  palette:
+      - scheme: default
+        primary: white
+        accent: amber
+        toggle:
+            icon: material/weather-night
+            name: Switch to dark mode
+      - scheme: slate
+        primary: black
+        accent: amber
+        toggle:
+            icon: material/weather-sunny
+            name: Switch to light mode
+plugins:
+  - search
+  - autorefs  # Cross-links to headings
+  - mkdocstrings:
+      handlers:
+          python:
+            options:
+                inherited_members: true  # Allow looking up inherited methods
+                show_root_heading: true  # actually display anything at all...
+                show_root_full_path: true  # display "diffrax.asdf" not just "asdf"
+                show_signature_annotations: true
+                show_source: false  # don't include source code
+                members_order: source  # order methods according to their order of definition in the source code, not alphabetical order
+                heading_level: 4    
+
+# runner.md is left out of the nav on purpose: it is an older analysis of runner
+# status bugs, some since fixed. The content audit (#204, section 5) decides
+# whether to update or drop it.
+not_in_nav: |
+  sciencehands/runner.md
+
+nav:
+  - Home: index.md
+  - Getting started: getting-started.md
+  - ScienceHands:
+      - Overview: sciencehands/overview.md
+      - App: sciencehands/app.md
+      - Session lifecycle (proposal): sciencehands/session-lifecycle.md
+      - Bring your own GitHub App: sciencehands/github-app.md
+      - Agent team harness: sciencehands/agent-team-harness.md
+      - Team overlay system: sciencehands/overlay-system.md
+      - Agent Model: sciencehands/agent.md
+      - System Prompts: sciencehands/system-prompts.md
+      - Tools: sciencehands/tools.md
+
+extra_css:
+    - css/extra.css
+    - css/github-permalink-style.css
+
+markdown_extensions:
+  - admonition
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+      line_spans: __span
+      pygments_lang_class: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences
+  - toc:
+      permalink: ''
+      toc_depth: 1-2

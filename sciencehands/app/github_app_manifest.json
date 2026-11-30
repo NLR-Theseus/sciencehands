@@ -1,0 +1,15 @@
+{
+  "name": "ScienceHands",
+  "url": "https://github.com/NLR-Theseus/sciencehands",
+  "description": "ScienceHands agents: read and answer issues, pull requests and discussions, push branches, and open pull requests on the repositories it is installed on.",
+  "public": false,
+  "default_permissions": {
+    "metadata": "read",
+    "contents": "write",
+    "issues": "write",
+    "pull_requests": "write",
+    "discussions": "write",
+    "workflows": "write"
+  },
+  "default_events": []
+}

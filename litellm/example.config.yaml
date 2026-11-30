@@ -1,0 +1,48 @@
+model_list:
+  - model_name: gpt-5-mini
+    litellm_params:
+      model: gpt-5-mini
+      api_base: ""
+      api_key: ""
+      drop_params: true
+      base_model: gpt-5-mini
+  - model_name: gpt-5.4
+    litellm_params:
+      model: gpt-5.4
+      api_base: ""
+      api_key: ""
+      drop_params: true
+      base_model: gpt-5.4
+  - model_name: claude-sonnet-4-6
+    litellm_params:
+      model: bedrock/us.anthropic.claude-sonnet-4-6
+      api_base: ""
+      api_key: ""
+      aws_region_name: us-west-2
+      drop_params: true
+      base_model: claude-sonnet-4-6
+  - model_name: claude-haiku-4-5
+    litellm_params:
+      model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+      api_base: ""
+      api_key: ""
+      aws_region_name: us-west-2
+      drop_params: true
+      base_model: claude-haiku-4-5
+  - model_name: us.anthropic.claude-sonnet-4-5-20250929-v1:0
+    litellm_params:
+      model: bedrock/us.anthropic.claude-sonnet-4-5-20250929-v1:0
+      api_base: ""
+      api_key: ""
+      aws_region_name: us-west-2
+      drop_params: true
+  - model_name: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    litellm_params:
+      model: bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0
+      api_base: ""
+      api_key: ""
+      aws_region_name: us-west-2
+      drop_params: true  
+general_settings:
+  master_key: ""
+  include_usage: true

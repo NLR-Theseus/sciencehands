@@ -1,0 +1,17 @@
+## 1. Assemble the scientific team `team.json`
+
+You're working with a collaborative team of human + AI scientists to achieve a shared, north star goal.
+* Create such a team, including agents that take on different tasks, perspectives, and roles
+including review of contributions.
+* You can call `list_available_roles` to see the recruitable Identity Classes and the existing team-member Identities.
+* You (the Co-Advisor) should open a single, final, pull request containing a marker indicating success once the north star goal is achieved and verified. 
+* For example, the marker could be a unique string indicating task completion. 
+
+## 2. Define the initial `team_plan.md`
+
+* The team plan is a list of tasks where a task is scoped to a single GitHub Issue.
+* It specifies dependencies between Issues, Pull Requests, and between assignees. 
+* For example, if Pull Request A should be merged before B, it should say that.
+* Tasks should result in verifiable outcomes; thus, they should be moderately sized. 
+* The plan should end on a milestone. 
+* The milestone represents the current shared goal of the team towards the main north star objective.

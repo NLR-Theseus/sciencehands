@@ -1,0 +1,73 @@
+# Environment
+.vscode/
+.venv/
+
+# Secrets
+*.pem
+*.env
+*.env.bak*
+secrets.env*
+litellm/config.yaml
+
+# Agent Scratch
+.openhands/
+.sciencehands/
+.claude/
+CLAUDE.md
+.superfacility/
+
+# Docs scratch
+site/
+docs/plans
+docs/slides
+
+# Test scratch
+FACTS.txt
+logs/
+workspace/
+SPEC.md
+.commit.txt
+_agent_steps.log
+
+# Caches
+thes_mcp/__pycache__
+tests/__pycache__/
+sciencehands/__pycache__/
+__pycache__/
+.cache/
+.DS_Store
+sciencehands/.DS_Store
+
+# Backup files
+*.bak
+
+# pycache
+*.pyc
+
+# Build
+*.egg-info
+build/
+
+# Managed Developer Overlay output from sciencehands-awesome-contrib/unpack.sh.
+sciencehands/.sciencehands-awesome-contrib.json
+sciencehands/_active_team.json
+sciencehands/agents/config/cosolver/*.yaml
+!sciencehands/agents/config/cosolver/default.yaml
+sciencehands/agents/prompts/cosolver/identity_classes/
+
+# Skill mounts
+sciencehands/skills/*/
+sciencehands/skills/OVERLAY_MANIFEST.json
+
+# Third party
+thes_mcp/third_party/
+third_party/otelcol-contrib
+third_party/README.md
+otelcol-contrib
+otelcol-contrib.tar.gz
+
+# Per-directory ScienceHands settings (sciencehands init --project); holds secrets.
+.sciencehands.env
+
+# Versioning
+VERSION

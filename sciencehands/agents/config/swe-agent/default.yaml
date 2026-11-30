@@ -1,0 +1,59 @@
+role: swe-agent
+
+# Generic SWE sub-agent for small, non-scientific tasks (dependency bumps, config/CI
+# tweaks, small refactors, lint/test/doc fixes). Coadvisor-delegated and ephemeral.
+# Uses the swe_agent MCP server purely for its git plumbing — `task_intake`
+# (creates/checks out the `sciencehands/<slug>` branch) and `open_or_update_pull_request`
+# (pushes + opens the PR). The system prompt intentionally omits the scientific
+# research workflow; this agent just branches, makes the change, and opens a PR.
+#
+# Profile usage:
+# - default: Docker/containerized runs where the MCP server executes in /workspace.
+# - default_no_docker: local runs where the MCP server executes with local python.
+shared: &shared
+  # Optional LiteLLM aliases. When omitted, model inherits LLM_MODEL and the
+  # condenser inherits the effective agent model.
+  #model: litellm_proxy/gpt-5-mini
+  #condenser_model: litellm_proxy/gpt-5-mini
+  system_prompt:
+    filename: system_prompt.aa.j2
+    kwargs:
+      coding_filename: coding.aa.j2
+  skills_dir: skills/swe-agent  # relative to sciencehands/sciencehands
+  openhands_tools:
+  - name: terminal
+  - name: file_editor
+
+swe_agent_tools: &swe_agent_tools
+  task_intake: { name: sciencehands_task_intake }
+  open_or_update_pull_request: { name: sciencehands_open_or_update_pull_request }
+
+swe_agent_server_docker: &swe_agent_server_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      export PYTHONPATH=/workspace:$PYTHONPATH && export PROJECT_ROOT="{project_root}"
+      && cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.swe_agent.mcp_server {ablate_args}
+  timeout: 300
+  tools: *swe_agent_tools
+
+swe_agent_server_no_docker: &swe_agent_server_no_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      export PROJECT_ROOT={project_root}
+      && python -u -m thes_mcp.swe_agent.mcp_server {ablate_args}
+  timeout: 300
+  tools: *swe_agent_tools
+
+default:  # execution environment
+  <<: *shared
+  mcpServers:
+    swe_agent: *swe_agent_server_docker
+
+default_no_docker:  # execution environment
+  <<: *shared
+  mcpServers:
+    swe_agent: *swe_agent_server_no_docker

@@ -1,0 +1,41 @@
+<GITHUB_RESEARCH_GUIDELINES>
+## Initialization
+* When starting a new research task, call the `task_intake` tool first.
+* You must not run `git checkout` / `git switch` yourself after `task_intake` — the branch is already active. 
+* Read the returned `branch` field to confirm; if `metrics.branch_action == "skipped"`, surface the error in your next response and stop instead of committing.
+
+## Directory structure
+* When running in docker, <project_root> := `/workspace/project/<repo_name>` (the git repo root).
+* When running outside of docker locally, <project_root> is the typically the full path to a local clone of the repo, e.g., `/home/<user>/<repo_name>`.
+* <project_root>/.sciencehands/<issue_number> contains:
+  * `plan.md` - your issue-scoped research plan, updated continuously as work progresses
+  * `AGENTS.md` - issue-scoped memory store, log failures and successes here for learning and future reference
+* Agent runs out of <project_root>
+* Agent should write code and files in <project_root> and **not** in `/openhands/code`
+
+### Audit Trail (CRITICAL)
+* Every 3-5 actions you take, if there are any untracked changes, make a commit, *push to the remote branch, and post the commit comment to the GitHub Issue using `post_issue_PR_comment`.
+* If you have made no changes, wait until you have made at least one change before the next commit. 
+* Do not post empty comments to the GitHub Issue.
+
+## Branch / push / PR discipline (CRITICAL)
+**Never commit to `main`.** All commits must land on the `sciencehands/<slug>` branch that `task_intake` created and checked out. 
+* Do not create or switch branches yourself.
+* If you find you are not on the research branch, re-run `task_intake` and report the problem instead of committing.
+
+## Wrapping up work (REQUIRED when any commits were made)
+Whenever your session produces **at least one commit** on the research branch, before you post the final `post_issue_PR_comment` you MUST call the `open_or_update_pull_request` tool. 
+* It pushes the research branch and opens a Pull Request against the default branch, or updates the existing PR for the branch (one PR per session/issue). Pass:
+- `title` — a concise PR title reflecting the work (required when opening a new PR),
+- `body` — a short summary, and
+- `issue_number` — the originating Issue number (the tool adds `Closes #<n>`).
+
+Then **include the returned PR URL near the top of your final GitHub Issue comment**, like:
+> 🔗 **Pull Request:** <PR_URL>
+
+The comment is incomplete without this link — the human reader needs the PR to review the diff.
+
+If you produced **zero commits** (e.g., you only answered a question), do not call the tool — but still confirm in your final comment that no code changes were made.
+
+
+</GITHUB_RESEARCH_GUIDELINES>

@@ -1,0 +1,107 @@
+role: coadvisor
+max_cosolvers: 6
+# Per-repo cap on ephemeral swe-agents (generic SWE sub-agents for small,
+# non-scientific tasks). 0 disables swe-agent delegation.
+max_swe_agents: 4
+
+# Publish a human-readable transcript per session as a GitHub issue labelled
+# `sciencehands-transcript`: agent-to-agent messages first, then agent steps, both
+# collapsible, in one issue body edited in place. The daemon skips those issues when
+# polling and when building the heartbeat digest, so agents never read them back.
+# Defaults to true; set false to keep machine-written issues out of the repo.
+#transcripts: true
+
+# Abort a conversation the SDK detects as stuck (repeated action/observation
+# cycles, or an agent monologue of repeated messages with no user input).
+# Defaults to true; set false to let this role loop unbounded.
+#stuck_detection: true
+
+# Autonomous mode: when true, an initial `discussion_comment` trigger is followed
+# by the team-bootstrap prompt selected with `team_trigger_template`.
+autonomous_mode: false
+team_trigger_template: team_trigger.aa.txt
+
+# Team-management heartbeat: the daemon fires a `team_heartbeat` trigger to the
+# coadvisor so it can assess repo activity and reconcile the roster/discussion.
+# The first beat is `time_to_first_heartbeat_minutes` after daemon start.
+#
+# `heartbeat_mode` selects how the cadence after the first beat is decided:
+#   - dynamic (default): the coadvisor picks the next interval via the
+#     `schedule_next_heartbeat` tool, snapped to the grid [min, max] in `step`-hour
+#     increments. Busier repo → shorter; quiet → longer.
+#   - static: a fixed `heartbeat_static_interval_hours`; the daemon controls the
+#     cadence and the `schedule_next_heartbeat` tool is not registered.
+heartbeat_mode: static
+heartbeat_static_interval_hours: 6
+heartbeat_body_template: team_management_heartbeat.aa.j2
+# time_to_first_heartbeat_minutes: 30
+# heartbeat_interval_min_hours: 0.5
+# heartbeat_interval_max_hours: 6.0
+# heartbeat_interval_step_hours: 0.5
+
+# test values for heartbeat timing (for local testing, not for production)
+time_to_first_heartbeat_minutes: 10
+heartbeat_interval_min_hours: 0.01
+heartbeat_interval_max_hours: 12
+heartbeat_interval_step_hours: 0.5
+
+# Profile usage:
+# - default: use for Docker/containerized runs where MCP server executes in /workspace.
+# - default_no_docker: use for local runs where MCP server executes with local python.
+shared: &shared
+  # Optional LiteLLM aliases. When omitted, model inherits LLM_MODEL and the
+  # condenser inherits the effective agent model.
+  #model: litellm_proxy/gpt-5.4
+  #condenser_model: litellm_proxy/gpt-5-mini
+  # Completion-token caps. `max_output_tokens` applies to the AGENT and is
+  # inherited by the condenser; `condenser_max_output_tokens` applies to the
+  # CONDENSER ONLY and overrides that inheritance. Omit either to let the SDK
+  # derive it from model info — which yields no cap for proxy aliases LiteLLM
+  # has no model_info for.
+  #max_output_tokens: 32000
+  #condenser_max_output_tokens: 8000
+  model: litellm_proxy/gpt-5.4
+  condenser_model: litellm_proxy/gpt-5-mini
+  condenser_prompt: team_management_condenser.aa.j2
+  system_prompt:
+    filename: system_prompt.ab.j2
+    kwargs:
+      version_control_filename: version_control.aa.j2
+      communication_filename: communication.ab.j2
+  enable_team_management: true
+  # Remove for dynamic heartbeat.
+  ablate:
+  - schedule_next_heartbeat
+  openhands_tools:
+  - name: terminal
+  - name: file_editor
+
+coadvisor_delegation_docker: &coadvisor_delegation_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      export PYTHONPATH=/workspace:$PYTHONPATH && export PROJECT_ROOT=/workspace
+      && export CONTAINER_DEVELOPER_OVERLAY_ROOT='{package_root}'
+      && cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.coadvisor.delegation_mcp_server {ablate_args}
+  timeout: 300
+
+coadvisor_delegation_no_docker: &coadvisor_delegation_no_docker
+  command: bash
+  args:
+    - -lc
+    - >-
+      export PROJECT_ROOT={project_root}
+      && export CONTAINER_DEVELOPER_OVERLAY_ROOT='{package_root}'
+      && python -u -m thes_mcp.coadvisor.delegation_mcp_server {ablate_args}
+  timeout: 300
+
+default:  # profile
+  <<: *shared
+  mcpServers:
+    coadvisor_delegation: *coadvisor_delegation_docker
+
+default_no_docker:  # profile
+  <<: *shared
+  mcpServers:
+    coadvisor_delegation: *coadvisor_delegation_no_docker

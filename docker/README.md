@@ -124,17 +124,32 @@ bash docker/build.sh --minor
 bash docker/build.sh --major
 ```
 
+A local build targets this machine's platform. To build for another one, for
+example to try the x86 image on an ARM Mac (it runs under emulation, so it is
+slow):
+
+```bash
+bash docker/build.sh --platform linux/amd64
+```
+
 Build and publish an image, including the `latest` tag:
 
 ```bash
 bash docker/build.sh --push
 ```
 
+A push publishes one multi-platform image, for `linux/amd64` and
+`linux/arm64` by default, so x86 and ARM hosts pull the same tag. Set
+`AGENT_SERVER_PLATFORMS` (comma-separated) to change the list. The builder
+must support multi-platform builds: Docker Desktop with the containerd image
+store does. Elsewhere, run `docker buildx create --use` first.
+
 The script pushes both the versioned image and `<repository>:latest`. Before
-pushing, it checks the built image for credential files (`*.env`, `*.pem`,
-`*.key`, SSH keys) and local files (`.claude/`, `*.log`), then scans
-`/tmp/sciencehands` with [gitleaks](https://github.com/gitleaks/gitleaks), which
-must be installed. It refuses to push if either check finds anything.
+pushing, it builds each platform locally and checks it for credential files
+(`*.env`, `*.pem`, `*.key`, SSH keys) and local files (`.claude/`, `*.log`),
+then scans `/tmp/sciencehands` with
+[gitleaks](https://github.com/gitleaks/gitleaks), which must be installed. It
+refuses to push if either check finds anything for any platform.
 
 **Access.** The `Dockerfile` labels the image with this repository, so the
 package on ghcr.io is linked to it. With "Inherit access from source

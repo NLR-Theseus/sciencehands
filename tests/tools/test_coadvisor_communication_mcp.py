@@ -4,6 +4,8 @@ This file is an integration-style script (not pytest-style unit tests): it spins
 an OpenHands coadvisor agent in DockerWorkspace and asks it to call MCP tools with
 realistic payloads.
 
+LLM_BASE_URL overrides the container-facing LiteLLM URL, including gateway IPs.
+
 Usage:
     # Run all scenarios
     python tests/tools/test_coadvisor_communication_mcp.py
@@ -112,7 +114,7 @@ def run_smoke(
     llm = LLM(
         model=llm_model,
         api_key="sk-1234",
-        base_url="http://host.docker.internal:4000",
+        base_url=os.environ.get("LLM_BASE_URL", "http://host.docker.internal:4000"),
     )
 
     tools_to_run = [tool] if tool else list(TOOL_PROMPTS.keys())

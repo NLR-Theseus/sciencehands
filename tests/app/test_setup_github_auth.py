@@ -70,6 +70,7 @@ def test_app_auth_publishes_rotates_and_refuses_to_run_without_an_app(tmp_path, 
 
     auth_dir = tmp_path / "auth"
     token_file = auth_dir / "gh_token"
+    container_token = auth_dir / "container" / "gh_token"
     pem_file = tmp_path / "app.pem"
     pem_file.write_text(_throwaway_pem())
     monkeypatch.setenv("SCIENCEHANDS_AUTH_DIR", str(auth_dir))
@@ -92,8 +93,11 @@ def test_app_auth_publishes_rotates_and_refuses_to_run_without_an_app(tmp_path, 
     assert os.environ["GITHUB_TOKEN"] == "ghs_1"
     assert mgr.installation_id == 4242  # resolved from the repo, not configured
     assert token_file.read_text() == "ghs_1"
-    # 0600, and no temp file left behind — agents read this over a bind mount.
+    # The host token stays private; only the inner directory is mounted.
     assert token_file.stat().st_mode & 0o777 == 0o600
+    assert auth_dir.stat().st_mode & 0o777 == 0o700
+    assert container_token.stat().st_mode & 0o777 == 0o644
+    assert container_token.read_text() == "ghs_1"
     assert not (auth_dir / ".gh_token.tmp").exists()
 
     rotations: list[str] = []
@@ -119,6 +123,7 @@ def test_app_auth_publishes_rotates_and_refuses_to_run_without_an_app(tmp_path, 
     assert mgr.current() == "ghs_2"
     assert minted == ["ghs_1", "ghs_2"]
     assert rotations == ["ghs_2"]  # fired exactly once, on the rotation
+    assert container_token.read_text() == "ghs_2"
     assert os.environ["GH_TOKEN"] == "ghs_2"
     assert os.environ["GITHUB_TOKEN"] == "ghs_2"
     assert token_file.read_text() == "ghs_2"

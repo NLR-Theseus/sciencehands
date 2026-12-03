@@ -4,6 +4,7 @@ This file is an integration-style script (not pytest-style unit tests): it spins
 an OpenHands cosolver agent in DockerWorkspace and asks it to call MCP tools with
 realistic payloads.
 
+LLM_BASE_URL overrides the container-facing LiteLLM URL, including gateway IPs.
 Set SCIENCEHANDS_HOME to the deployment containing the agent secrets.env file.
 
 Usage:
@@ -138,7 +139,7 @@ def run_smoke(
     llm = LLM(
         model=llm_model,
         api_key="sk-1234",
-        base_url="http://host.docker.internal:4000",
+        base_url=os.environ.get("LLM_BASE_URL", "http://host.docker.internal:4000"),
     )
 
     profiles_to_run = (

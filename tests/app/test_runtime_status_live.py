@@ -4,6 +4,14 @@ The local OpenAI-compatible endpoint makes the two completion requests
 deterministic. The agent-server, SDK run loop, ThinkTool, bind-mounted budget
 file, and host runner are not mocked. Build the agent-server image from this
 checkout before setting ``SCIENCEHANDS_AGENT_SERVER_IMAGE`` to run the test.
+
+On Linux, if host.docker.internal does not resolve in the container, run:
+    export SCIENCEHANDS_RUNTIME_STATUS_TEST_LLM_HOST="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
+    uv run pytest tests/app/test_runtime_status_live.py::test_runtime_status_refreshes_in_live_agent_server --run-integration -q -s
+
+The override points this test's local LLM endpoint at the host bridge gateway.
+See README_DEVELOPERS.md, "Docker tests on Linux", for network assumptions.
+
 Two setup messages make the initial request cross 50% event utilization and
 the post-ThinkTool request cross 75%, so both receive status without compaction.
 """

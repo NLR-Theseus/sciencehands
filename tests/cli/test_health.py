@@ -7,6 +7,7 @@ tiny stdio MCP server; the host side is exercised with a fake `docker`.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -342,6 +343,119 @@ def test_configured_hpc_enables_credential_probe(tmp_path):
     health.in_container({**ENV, "HPC_BACKEND": "ssh"}, "img:1", volumes=[], hpc_dir=tmp_path, run=docker)
     spec = json.loads(docker.calls[0][1]["env"][health_probe.SPEC_ENV])
     assert spec["mcp"][1]["hpc_smoke"] is True
+
+
+def test_health_stages_hpc_credentials_before_probe_and_removes_container(tmp_path, monkeypatch):
+    key = tmp_path / "key.pem"
+    key.write_text("test key")
+    key.chmod(0o600)
+    calls = []
+    monkeypatch.setattr(health, "submodule_checks", lambda *args, **kwargs: [])
+    monkeypatch.setattr(health, "hpc_host_check", lambda *args: health.Result("host", health.OK, "ok"))
+    monkeypatch.setattr(health, "hpc_team_check", lambda *args: health.Result("team", health.OK, "ok"))
+
+    def run(argv, **kwargs):
+        calls.append((argv, kwargs))
+        if argv[1] == "create":
+            return subprocess.CompletedProcess(argv, 0, "health-id\n", "")
+        if argv[1] == "exec" and "-u" in argv:
+            assert isinstance(kwargs["input"], bytes)
+        if argv[1] == "exec" and "-u" not in argv:
+            return subprocess.CompletedProcess(argv, *_probe_answer(
+                {"name": "HPC credentials", "status": "ok", "detail": "authenticated"},
+            ))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    said = []
+    failures = health.run_checks(
+        {**ENV, "SCIENCEHANDS_AGENT_SERVER_IMAGE": "img:1", "HPC_BACKEND": "ssh"}, None,
+        say=said.append, run=run, volumes=lambda _: ["/a:/b:ro"],
+        copies=lambda: [(key, "/work/ssh/key.pem")], hpc_dir=lambda: tmp_path,
+    )
+    commands = [argv[1] for argv, _ in calls if argv[0] == "docker"]
+    assert commands == ["image", "create", "start", "exec", "exec", "rm"]
+    probe_argv, probe_kwargs = next(
+        (argv, kwargs) for argv, kwargs in calls
+        if argv[:3] == ["docker", "exec", "-i"] and "-u" not in argv
+    )
+    assert "sk-secret" not in " ".join(probe_argv)
+    assert probe_kwargs["env"]["LLM_API_KEY"] == "sk-secret"
+    assert any("HPC credentials: authenticated" in line for line in said)
+    assert failures == 0
+
+
+def test_credential_copy_failure_is_reported_and_container_removed(tmp_path):
+    key = tmp_path / "key.pem"
+    key.write_text("test key")
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if argv[1] == "create":
+            return subprocess.CompletedProcess(argv, 0, "health-id\n", "")
+        if argv[1] == "exec":
+            return subprocess.CompletedProcess(argv, 1, b"", b"copy denied")
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    results = health.in_container(
+        {**ENV, "HPC_BACKEND": "ssh"}, "img:1", volumes=[], hpc_dir=tmp_path,
+        copies=[(key, "/work/ssh/key.pem")], run=run,
+    )
+    assert calls[-1] == ["docker", "rm", "-f", "health-id"]
+    assert any(r.status == health.ERROR and "copy denied" in r.detail for r in results)
+    assert any(r.name == "HPC credentials" and r.status == health.SKIPPED for r in results)
+
+
+def test_credential_staging_timeout_removes_container_and_reports_timeout(tmp_path):
+    key = tmp_path / "key.pem"
+    key.write_text("test key")
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if argv[1] == "create":
+            return subprocess.CompletedProcess(argv, 0, "health-id\n", "")
+        if argv[1] == "start":
+            raise subprocess.TimeoutExpired(argv, 120)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    results = health.in_container(
+        {**ENV, "HPC_BACKEND": "ssh"}, "img:1", volumes=[], hpc_dir=tmp_path,
+        copies=[(key, "/work/ssh/key.pem")], run=run,
+    )
+    assert calls[-1] == ["docker", "rm", "-f", "health-id"]
+    assert any(r.status == health.ERROR and "120s" in r.detail for r in results)
+
+
+@pytest.mark.docker
+@pytest.mark.integration
+@pytest.mark.skipif(not os.getenv("SCIENCEHANDS_AGENT_SERVER_IMAGE"), reason="agent image is required")
+def test_live_health_probe_reads_copied_private_key(tmp_path):
+    key = tmp_path / "key.pem"
+    key.write_text("test key")
+    key.chmod(0o600)
+    server = r"""
+import json, os, sys
+path = "/tmp/sciencehands-health-test/key.pem"
+assert open(path).read() == "test key"
+assert os.stat(path).st_mode & 0o777 == 0o600
+assert os.stat(path).st_uid == os.getuid()
+for line in sys.stdin:
+    msg = json.loads(line)
+    if msg.get("method") == "initialize":
+        print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {}}), flush=True)
+    elif msg.get("method") == "tools/list":
+        print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {"tools": []}}), flush=True)
+"""
+    spec = {"mcp": [{"name": "credentials", "argv": [health.PROBE_PYTHON, "-c", server]}]}
+    done = health._probe_with_credentials(
+        os.environ["SCIENCEHANDS_AGENT_SERVER_IMAGE"], [],
+        {health_probe.SPEC_ENV: json.dumps(spec)},
+        [(key, "/tmp/sciencehands-health-test/key.pem")], run=subprocess.run,
+    )
+    line = next(line for line in done.stdout.splitlines() if line.startswith(health_probe.MARKER))
+    result = json.loads(line[len(health_probe.MARKER):])
+    assert result[0]["status"] == "ok", result
 
 
 @pytest.mark.parametrize("extra", [

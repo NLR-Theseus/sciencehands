@@ -322,12 +322,34 @@ def write_token_file(path: Path, token: str) -> None:
     file-level bind mount pins the old inode, so containers would keep reading a
     stale token forever.
     """
+    _write_token_file(path, token, 0o600)
+
+
+def _write_token_file(path: Path, token: str, mode: int) -> None:
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.tmp")
-    tmp.write_text(token)
-    os.chmod(tmp, 0o600)
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(token)
+    os.chmod(tmp, mode)
     os.replace(tmp, path)
+
+
+def publish_agent_token(auth_dir: Path, token: str) -> None:
+    """Publish private host and container-readable copies for atomic rotation.
+
+    Only the inner directory is mounted. Its readable file remains inaccessible
+    to other host users because the outer auth directory is owner-only.
+    """
+    auth_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    auth_dir.chmod(0o700)
+    container_dir = auth_dir / "container"
+    container_dir.mkdir(mode=0o755, exist_ok=True)
+    container_dir.chmod(0o755)
+    write_token_file(auth_dir / "gh_token", token)
+    _write_token_file(container_dir / "gh_token", token, 0o644)
 
 
 # ---- helpers --------------------------------------------------------------

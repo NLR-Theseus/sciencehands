@@ -84,6 +84,19 @@ litellm --config litellm/config.yaml
 It listens on port 4000. If it fails with `Name or service not known`, add
 `--host localhost`.
 
+**On native Linux Docker** (not Docker Desktop), containers can't reach the host's
+`localhost` or resolve `host.docker.internal`. With rootful Docker, bind the proxy to the
+Docker bridge gateway instead, which also keeps it off your network:
+
+```bash
+litellm --config litellm/config.yaml --host 172.17.0.1
+```
+
+Find your gateway address with
+`docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'`.
+`sciencehands init` detects this setup and offers the matching proxy URL. With rootless
+Docker, use a proxy URL that both the host and containers can reach.
+
 ## 4. Get a GitHub App
 
 ScienceHands' agents always act as a GitHub App, a bot identity of their own. Personal
@@ -148,7 +161,8 @@ sciencehands init --repo OWNER/REPO
 It asks for anything not already set: the GitHub host, the App's Client ID, key path and
 slug, then the LLM model, proxy URL and API key. For the API key, enter the
 `master_key` from step 3. The proxy URL is as seen from inside a container; the default,
-`http://host.docker.internal:4000/`, reaches the proxy on your machine.
+`http://host.docker.internal:4000/`, reaches the proxy on your machine; on native Linux
+Docker, `init` offers the bridge-gateway URL instead (see step 3).
 
 `init` writes host settings to `~/.config/sciencehands/.env` (mode 600) and the settings
 agents need to `secrets.env` in the repository root. It offers to initialize missing

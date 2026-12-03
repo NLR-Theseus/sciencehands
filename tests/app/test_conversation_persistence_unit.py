@@ -10,8 +10,8 @@ mount behavior is covered separately by
 tests/app/test_conversation_persistence_integration.py (integration/docker).
 
 Regression focus (recent base_runner.py changes):
-  * bind-mounted dirs are chmod 0o777 so the agent-server's uid=10001 can write
-    (missing chmod → PermissionError → 500 on POST /api/conversations);
+  * bind-mounted dirs are granted to the agent-server's uid=10001 so it can write
+    (missing grant → PermissionError → 500 on POST /api/conversations);
   * when no secret key is present, pre-existing conversation dirs (encrypted with
     a now-unknown key) are wiped so the server starts fresh instead of raising
     AuthenticationError on resume.
@@ -65,14 +65,28 @@ def test_precreates_conversation_subdir_by_hex(tmp_path: Path) -> None:
     assert "-" not in conv_id.hex
 
 
-def test_dirs_are_world_writable_for_container_uid(tmp_path: Path) -> None:
+def _agent_can_write(p: Path) -> bool:
+    """Whether uid 10001 can create entries in ``p``, by mode or ACL."""
+    import shutil
+    import subprocess
+
+    from sciencehands.app.container_access import AGENT_UID
+
+    if _mode(p) & 0o003 == 0o003:
+        return True
+    if shutil.which("getfacl") is None:
+        return False
+    acl = subprocess.run(["getfacl", "-pn", str(p)], capture_output=True, text=True).stdout
+    return f"user:{AGENT_UID}:rwx" in acl and "mask::rwx" in acl
+
+
+def test_both_conversation_dirs_are_writable_by_the_container_uid(tmp_path: Path) -> None:
     """Both the parent conversations dir and the per-conversation subdir must be
-    0o777 so the agent-server (uid=10001) can create/write files in them."""
+    writable by the agent-server (uid=10001)."""
     conv_id, _ = _conversation_persistence(str(tmp_path), SESSION_KEY)
     host_dir = tmp_path / "agent_conversations"
-    subdir = host_dir / conv_id.hex
-    assert _mode(host_dir) == 0o777
-    assert _mode(subdir) == 0o777
+    assert _agent_can_write(host_dir)
+    assert _agent_can_write(host_dir / conv_id.hex)
 
 
 def test_secret_key_persisted_and_reused_across_calls(tmp_path: Path) -> None:

@@ -13,7 +13,7 @@ ok / error / warning / skipped with what to fix:
   configured LLM, and the ``odr`` MCP server and (when a team installed it) the
   ``hpc`` one starting and listing their tools. Run in the image because that is where agents run: the LLM URL is
   the proxy's address as seen from a container, and the MCP servers use the
-  image's Python and the mounted ``secrets.env``.
+  image's Python, the mounted ``secrets.env``, and copied HPC credentials.
 """
 
 from __future__ import annotations
@@ -292,12 +292,48 @@ def hpc_argv() -> List[str]:
     ]
 
 
+def _probe_with_credentials(
+    image_ref: str,
+    mounts: Sequence[str],
+    probe_env: Dict[str, str],
+    copies: Sequence[tuple[Path, str]],
+    *,
+    run: Run,
+) -> subprocess.CompletedProcess:
+    from sciencehands.app import container_access
+
+    argv = ["docker", "create", "--entrypoint", "/bin/sh"]
+    for mount in mounts:
+        argv += ["-v", mount]
+    argv += [image_ref, "-c", "while :; do sleep 3600; done"]
+    created = run(argv, check=True, capture_output=True, text=True, timeout=120)
+    container_id = created.stdout.strip()
+    if not container_id:
+        raise RuntimeError("Docker did not return a health container ID")
+    try:
+        run(["docker", "start", container_id], check=True, capture_output=True, text=True, timeout=120)
+        container_access.copy_into_container(container_id, copies, run=run)
+        argv = ["docker", "exec", "-i"]
+        for key in probe_env:
+            argv += ["-e", key]
+        argv += [container_id, PROBE_PYTHON, "-"]
+        return run(
+            argv, input=Path(health_probe.__file__).read_text(),
+            capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
+            env={**os.environ, **probe_env},
+        )
+    finally:
+        run(["docker", "rm", "-f", container_id], check=True,
+            capture_output=True, text=True, timeout=120)
+
+
 def in_container(
     env: Dict[str, str],
     image_ref: str,
     *,
     volumes: Sequence[str],
     hpc_dir: Optional[Path],
+    copies: Sequence[tuple[Path, str]] = (),
     run: Run = subprocess.run,
 ) -> List[Result]:
     """LLM and MCP-server checks, run inside the agent-server image."""
@@ -324,21 +360,32 @@ def in_container(
     argv += [image_ref, "-"]
 
     try:
-        done = run(
-            argv,
-            input=Path(health_probe.__file__).read_text(),
-            capture_output=True,
-            text=True,
-            timeout=PROBE_TIMEOUT_S,
-            env={**os.environ, **probe_env},
-        )
-    except subprocess.TimeoutExpired:
+        if copies:
+            done = _probe_with_credentials(image_ref, mounts, probe_env, copies, run=run)
+        else:
+            done = run(
+                argv,
+                input=Path(health_probe.__file__).read_text(),
+                capture_output=True,
+                text=True,
+                timeout=PROBE_TIMEOUT_S,
+                env={**os.environ, **probe_env},
+            )
+    except subprocess.TimeoutExpired as e:
         names = ["LLM"] + [f"MCP server {s['name']}" for s in servers]
         if hpc_dir is not None and hpc_configured(env):
             names.append("HPC credentials")
         return results + [
-            Result(n, ERROR, f"the check did not finish in {PROBE_TIMEOUT_S}s") for n in names
+            Result(n, ERROR, f"the check did not finish in {e.timeout}s") for n in names
         ]
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        detail = getattr(e, "stderr", None) or str(e)
+        results.append(Result("Agent-server container", ERROR, f"health probe failed: {detail}"))
+        if hpc_dir is not None:
+            results.append(Result("MCP server hpc", SKIPPED, "agent-server probe failed"))
+            if hpc_configured(env):
+                results.append(Result("HPC credentials", SKIPPED, "agent-server probe failed"))
+        return results
     for line in (done.stdout or "").splitlines():
         if line.startswith(health_probe.MARKER):
             reported = json.loads(line[len(health_probe.MARKER):])
@@ -366,6 +413,7 @@ def run_checks(
     run: Run = subprocess.run,
     get: Callable = requests.get,
     volumes: Optional[Callable[[Path], List[str]]] = None,
+    copies: Optional[Callable[[], List[tuple[Path, str]]]] = None,
     hpc_dir: Optional[Callable[[], Optional[Path]]] = None,
 ) -> int:
     """Run every check, print each result, and return how many failed."""
@@ -405,6 +453,11 @@ def run_checks(
         with tempfile.TemporaryDirectory(prefix="sciencehands-health-") as tmp:
             try:
                 mounts = volumes(Path(tmp))
+                credential_copies = []
+                if host_hpc is not None:
+                    if copies is None:
+                        from sciencehands.app.base_runner import _agent_credential_copies as copies
+                    credential_copies = copies()
             except (OSError, ValueError) as e:
                 report(Result("Agent credentials", ERROR, str(e)))
                 report(Result("MCP server hpc", SKIPPED, "agent credentials could not be mounted"))
@@ -412,7 +465,7 @@ def run_checks(
             else:
                 for result in in_container(
                     env, image_ref, volumes=mounts,
-                    hpc_dir=host_hpc, run=run,
+                    hpc_dir=host_hpc, copies=credential_copies, run=run,
                 ):
                     report(result)
     return sum(r.status == ERROR for r in results)

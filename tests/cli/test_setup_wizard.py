@@ -7,12 +7,185 @@ so a test also proves which values were asked for without echo.
 from __future__ import annotations
 
 import stat
+import subprocess
 from pathlib import Path
 
 import pytest
 
 from sciencehands import cli, launch, setup_wizard
 from sciencehands import settings as st
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "operating_system", "gateway", "expected"),
+    [
+        ('"unix:///var/run/docker.sock"', "Ubuntu", "172.17.0.1", "http://172.17.0.1:4000/"),
+        ('"unix:///var/run/docker.sock"', "Ubuntu", "fd00::1", "http://[fd00::1]:4000/"),
+        ('"unix:///var/run/docker.sock"', "Docker Desktop", "", None),
+        ('"ssh://remote"', "", "", None),
+        ('"unix:///var/run/docker.sock"', "Ubuntu", "<no value>", None),
+    ],
+)
+def test_linux_proxy_url_detection(endpoint, operating_system, gateway, expected):
+    outputs = iter([endpoint, f'["name=seccomp"]|{operating_system}', gateway])
+    messages = []
+    assert setup_wizard._linux_proxy_url(
+        messages.append, system="Linux", environ={},
+        run=lambda args, **kwargs: subprocess.CompletedProcess(args, 0, stdout=next(outputs)),
+    ) == expected
+    if gateway == "<no value>":
+        assert any("Could not discover" in message for message in messages)
+
+
+def test_linux_proxy_url_skips_other_platforms():
+    def unexpected(*args, **kwargs):
+        raise AssertionError("Docker must not be queried off Linux")
+
+    assert setup_wizard._linux_proxy_url(print, system="Darwin", run=unexpected) is None
+
+
+@pytest.mark.parametrize(("environ", "remote"), [
+    ({"DOCKER_HOST": "tcp://build-box:2376"}, True),
+    ({"DOCKER_HOST": "tcp://build-box:2376", "DOCKER_CONTEXT": "default"}, False),
+])
+def test_linux_proxy_url_honors_docker_host_unless_a_context_is_chosen(environ, remote):
+    outputs = iter(['"unix:///var/run/docker.sock"', '["name=seccomp"]|Ubuntu', "172.17.0.1"])
+    messages = []
+    url = setup_wizard._linux_proxy_url(
+        messages.append, system="Linux", environ=environ,
+        run=lambda args, **kwargs: subprocess.CompletedProcess(args, 0, stdout=next(outputs)),
+    )
+    assert (url is None) == remote
+    assert any("Remote Docker daemon" in m for m in messages) == remote
+
+
+def test_linux_proxy_url_skips_rootless_docker():
+    outputs = iter(['"unix:///run/user/1000/docker.sock"', '["name=seccomp","name=rootless"]|Ubuntu'])
+    messages = []
+    assert setup_wizard._linux_proxy_url(
+        messages.append, system="Linux", environ={},
+        run=lambda args, **kwargs: subprocess.CompletedProcess(args, 0, stdout=next(outputs)),
+    ) is None
+    assert any("Rootless Docker" in message and "proxy URL" in message for message in messages)
+    assert not any("litellm --config" in message for message in messages)
+
+
+def test_linux_proxy_url_reports_missing_docker():
+    def missing(*args, **kwargs):
+        raise FileNotFoundError("docker not installed")
+
+    messages = []
+    assert setup_wizard._linux_proxy_url(
+        messages.append, system="Linux", run=missing, environ={},
+    ) is None
+    assert any("docker not installed" in message for message in messages)
+
+
+def test_required_private_key_prompt_does_not_offer_skip():
+    prompts = []
+    prompter = setup_wizard.Prompter(
+        ask=lambda prompt: prompts.append(prompt) or "",
+        say=lambda message: None,
+    )
+    wizard = setup_wizard.Wizard(st.user_env_file(), st.resolve(environ={}), prompter)
+    assert wizard.field(
+        "SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH", "Private key (.pem) path", required=True,
+    ) == ""
+    assert prompts == ["  Private key (.pem) path [required]: "]
+
+
+@pytest.mark.parametrize(("name", "value", "secret"), [
+    ("LLM_MODEL", "litellm_proxy/custom", False),
+    ("LLM_BASE_URL", "http://172.17.0.1:4000/", False),
+    ("NERSC_PARTITION", "shared", False),
+    ("LLM_API_KEY", "sk-test-sensitive-value", True),
+    ("GH_TOKEN", "ghp_test_sensitive_value", True),
+])
+def test_secrets_file_hints_show_only_non_secret_values(name, value, secret):
+    st.update_env_file(st.secrets_env_file(), {name: value})
+    wizard = setup_wizard.Wizard(
+        st.user_env_file(), st.resolve(environ={}), setup_wizard.Prompter(),
+    )
+    hint = wizard._hint(name, None, secret)
+    if secret:
+        assert hint == "keep using the value from secrets.env"
+        assert value not in hint
+    else:
+        assert hint == f"keep {value} from secrets.env"
+
+
+@pytest.mark.parametrize("switch", [True, False])
+@pytest.mark.parametrize("current", [
+    "https://host.docker.internal:4443/v1",
+    "http://172.18.0.1:4000/",
+    "https://proxy.example/v1",
+    "http://localhost:4000/",
+])
+def test_llm_offers_linux_gateway_alongside_secrets_url(switch, current):
+    st.update_env_file(st.secrets_env_file(), {"LLM_BASE_URL": current})
+    prompts = []
+
+    def ask(prompt):
+        prompts.append(prompt)
+        return "y" if "Switch?" in prompt and switch else ""
+
+    wizard = setup_wizard.Wizard(
+        st.user_env_file(), st.resolve(environ={}),
+        setup_wizard.Prompter(ask=ask, ask_secret=lambda prompt: "", say=lambda message: None),
+        discover_proxy=lambda say: "http://172.17.0.1:4000/",
+    )
+    wizard.llm()
+    choice = next(prompt for prompt in prompts if "Switch?" in prompt)
+    assert current in choice and "from secrets.env" in choice
+    assert "http://172.17.0.1:4000/" in choice
+    assert "recommended on native Linux" in choice
+    if switch:
+        assert wizard.updates["LLM_BASE_URL"] == "http://172.17.0.1:4000/"
+        assert wizard.secrets_updates["LLM_BASE_URL"] == "http://172.17.0.1:4000/"
+    else:
+        assert "LLM_BASE_URL" not in wizard.updates
+
+
+def test_llm_does_not_offer_switch_when_secrets_url_matches_gateway():
+    url = "http://172.17.0.1:4000/"
+    st.update_env_file(st.secrets_env_file(), {"LLM_BASE_URL": url})
+    prompts = []
+    wizard = setup_wizard.Wizard(
+        st.user_env_file(), st.resolve(environ={}),
+        setup_wizard.Prompter(
+            ask=lambda prompt: prompts.append(prompt) or "",
+            ask_secret=lambda prompt: "", say=lambda message: None,
+        ),
+        discover_proxy=lambda say: url,
+    )
+    wizard.llm()
+    assert not any("Switch?" in prompt for prompt in prompts)
+    assert "LLM_BASE_URL" not in wizard.updates
+
+
+@pytest.mark.parametrize("configured", [None, "http://custom:4000/"])
+def test_init_gateway_suggestion_is_saved_without_overriding_configured_url(configured):
+    calls = []
+
+    def suggest(say):
+        calls.append(True)
+        return "http://172.17.0.1:4000/"
+
+    if configured:
+        st.update_env_file(st.user_env_file(), {"LLM_BASE_URL": configured})
+    script = Script(
+        asks=["", "", "", "", "y"],
+        secrets=["", "", ""], with_app=True,
+    )
+    rc, target = _run(script, discover_proxy=suggest)
+    script.done()
+    assert rc == 0
+    if configured:
+        assert not calls
+        assert st.read_env_file(target)["LLM_BASE_URL"] == configured
+    else:
+        assert calls == [True]
+        assert st.read_env_file(target)["LLM_BASE_URL"] == "http://172.17.0.1:4000/"
 
 
 @pytest.fixture(autouse=True)
@@ -83,14 +256,14 @@ def _seed_app(target):
     })
 
 
-def _run(script, *, repo="", verify=None, target=None, health=None):
+def _run(script, *, repo="", verify=None, target=None, health=None, discover_proxy=lambda say: None):
     target = target or st.user_env_file()
     if script.with_app:
         _seed_app(target)
     kwargs = {"verify": verify} if verify else {}
     rc = setup_wizard.run_init(
         target, repo=repo, prompter=script,
-        preflight=lambda **kwargs: [], health=health, **kwargs,
+        preflight=lambda **kwargs: [], health=health, discover_proxy=discover_proxy, **kwargs,
     )
     return rc, target
 
@@ -281,8 +454,8 @@ def test_existing_sfapi_client_id_is_preserved_without_prompting():
     assert not any("SFAPI client ID" in p for p in script.prompts)
 
 
-def test_wizard_sfapi_path_is_mounted_at_the_written_location(tmp_path):
-    from sciencehands.app.base_runner import _agent_credential_volumes
+def test_wizard_sfapi_path_is_copied_to_the_written_location(tmp_path):
+    from sciencehands.app.base_runner import _agent_credential_copies
 
     key_dir = tmp_path / "sfapi"
     key_dir.mkdir()
@@ -293,9 +466,7 @@ def test_wizard_sfapi_path_is_mounted_at_the_written_location(tmp_path):
     rc, _ = _run(script)
     script.done()
     assert rc == 0
-    mounts = tmp_path / "mounts"
-    mounts.mkdir()
-    assert f"{key_dir}:{key_dir}:ro" in _agent_credential_volumes(mounts)
+    assert (key_dir.resolve(), str(key_dir)) in _agent_credential_copies()
 
 
 def test_superfacility_can_be_cleared_from_both_files():

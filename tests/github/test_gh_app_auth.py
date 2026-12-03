@@ -352,6 +352,22 @@ def test_write_token_file_atomic_and_private(tmp_path: Path):
 
 
 # ---- token resolution precedence (what agents actually call) --------------
+def test_publish_agent_token_private_host_and_readable_container(tmp_path: Path):
+    directory = tmp_path / "auth"
+    directory.mkdir(mode=0o755)
+    for token in ("ghs_first", "ghs_rotated"):
+        auth.publish_agent_token(directory, token)
+        assert directory.stat().st_mode & 0o777 == 0o700
+        assert (directory / "gh_token").stat().st_mode & 0o777 == 0o600
+        container = directory / "container"
+        assert container.stat().st_mode & 0o777 == 0o755
+        assert (container / "gh_token").stat().st_mode & 0o777 == 0o644
+        assert (directory / "gh_token").read_text() == token
+        assert (container / "gh_token").read_text() == token
+        assert sorted(p.name for p in directory.iterdir()) == ["container", "gh_token"]
+        assert [p.name for p in container.iterdir()] == ["gh_token"]
+
+
 def test_load_github_token_prefers_rotating_file(monkeypatch, tmp_path: Path):
     """The file must win over env: env is a container-start snapshot that goes
     stale once the installation token rotates."""

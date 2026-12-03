@@ -27,6 +27,18 @@ the App's **settings**, which are not secret, and a **private key** made for you
     sciencehands github-app share > team-app.env
     ```
 
+    `share` prints the App in **your** settings. If those point at a different App, such
+    as a personal test App, write the file by hand instead. Every value is public: the
+    Client ID comes from `gh api apps/APP_SLUG --jq .client_id`, and the renderer's App ID
+    from `gh api apps/RENDERER_SLUG --jq .id`.
+
+    ```env
+    SCIENCEHANDS_GITHUB_HOST='github.com'
+    SCIENCEHANDS_GH_APP_CLIENT_ID='<Client ID>'
+    SCIENCEHANDS_APP_SLUG='<APP_SLUG>'
+    SCIENCEHANDS_TEAM_RENDER_APP_ID='<renderer App ID>'
+    ```
+
 2. Generate a private key for the newcomer on the App's settings page (`share` prints the
    link): **Private keys → Generate a private key**. Only organization owners and App
    managers can do this; GitHub has no API for it. Make **one key per person**, so any key
@@ -269,6 +281,64 @@ already done for repositories your organization has set up before.
 The local `SCIENCEHANDS_TEAM_RENDER_APP_ID` setting is used by the daemon; the two Actions
 secrets are used by the workflow. `sciencehands doctor --repo OWNER/REPO` does not verify
 those workflow secrets.
+
+## Help a teammate onto a new repository
+
+When a teammate creates a repository for ScienceHands and asks you to set it up for your
+team's Apps, check what is already in place before changing anything. Most of it often is.
+Replace `YOUR_ORG` and `REPO` below.
+
+1. **The repository.** It must have Discussions on:
+
+    ```bash
+    gh api repos/YOUR_ORG/REPO --jq '{visibility, has_discussions}'
+    ```
+
+2. **Both Apps are installed on it.** List the organization's installations (this needs an
+   organization owner):
+
+    ```bash
+    gh api orgs/YOUR_ORG/installations \
+      --jq '.installations[] | "\(.app_slug) app_id=\(.app_id) \(.repository_selection)"'
+    ```
+
+    An installation marked `all` already covers every repository, including new ones. One
+    marked `selected` covers only the repositories picked on its settings page, so add the
+    new one there ([Install it on your repositories](#install-it-on-your-repositories)).
+    Check both the ScienceHands App and the Team Renderer App.
+
+3. **The renderer's secrets reach it.** If `TEAM_RENDER_APP_ID` and
+   `TEAM_RENDER_APP_PRIVATE_KEY` are organization secrets, check their visibility:
+
+    ```bash
+    gh api orgs/YOUR_ORG/actions/secrets --jq '.secrets[] | "\(.name) \(.visibility)"'
+    ```
+
+    `all` covers the repository. For `selected`, add the repository to each secret without
+    handling the key itself:
+
+    ```bash
+    REPO_ID=$(gh api repos/YOUR_ORG/REPO --jq .id)
+    gh api -X PUT orgs/YOUR_ORG/actions/secrets/TEAM_RENDER_APP_ID/repositories/$REPO_ID
+    gh api -X PUT orgs/YOUR_ORG/actions/secrets/TEAM_RENDER_APP_PRIVATE_KEY/repositories/$REPO_ID
+    ```
+
+    If neither is an organization secret, set them as repository secrets
+    ([Adding an existing renderer App](#adding-an-existing-renderer-app), step 3).
+
+4. **A pull-request ruleset with the renderer on its bypass list.** A new repository has
+   none:
+
+    ```bash
+    gh api repos/YOUR_ORG/REPO/rulesets --jq '.[] | "\(.name) \(.enforcement)"'
+    ```
+
+    Someone with admin on the repository adds one; see
+    [Ruleset bypass automation](app.md#ruleset-bypass-automation).
+
+5. **If the teammate has not joined the App yet,** send them its settings and a private key
+   made for them ([Join your team's App](#join-your-teams-app)). They then run
+   `sciencehands github-app check --repo YOUR_ORG/REPO`.
 
 ## Troubleshooting
 

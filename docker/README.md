@@ -142,7 +142,15 @@ A push publishes one multi-platform image, for `linux/amd64` and
 `linux/arm64` by default, so x86 and ARM hosts pull the same tag. Set
 `AGENT_SERVER_PLATFORMS` (comma-separated) to change the list. The builder
 must support multi-platform builds: Docker Desktop with the containerd image
-store does. Elsewhere, run `docker buildx create --use` first.
+store does. On a single Linux host, install emulation for the other
+architecture, then create a builder:
+
+```bash
+docker run --privileged --rm tonistiigi/binfmt --install all
+docker buildx create --use
+```
+
+A buildx builder with a native node for each platform needs no emulation.
 
 The script pushes both the versioned image and `<repository>:latest`. Before
 pushing, it builds each platform locally and checks it for credential files

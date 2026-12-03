@@ -20,7 +20,9 @@ set -e
 ## (default linux/amd64 and linux/arm64), so x86 and ARM hosts pull the same
 ## tag. Each platform is built and checked locally first. This needs a builder
 ## that can build multi-platform images: Docker Desktop with the containerd
-## image store does; elsewhere, `docker buildx create --use` first.
+## image store does; on a single Linux host, install emulation
+## (docker run --privileged --rm tonistiigi/binfmt --install all), then
+## `docker buildx create --use`. See docker/README.md.
 
 ## Release: bump patch and push (1.0.0 → 1.0.1)
 # bash build.sh --patch --push
@@ -103,15 +105,31 @@ DOCKERFILE="$BUILD_CONTEXT/docker/Dockerfile"
 # Refuse to publish an image that carries credential files or a builder's local
 # state. Earlier images shipped a secrets.env, and 1.9.0 a
 # .claude/settings.local.json holding an LLM gateway key.
+# The checks read a copy of /tmp/sciencehands taken from the image without
+# running it, so checking another platform's image needs no emulation.
 # Usage: check_no_secrets IMAGE PLATFORM
 check_no_secrets() {
-  local found
-  found=$(docker run --rm --platform "$2" --user root --entrypoint sh "$1" -c \
-    'find /tmp/sciencehands \( -name "*.env" -o -name ".env" -o -name ".env.*" \
+  if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "ERROR: gitleaks is required to push (brew install gitleaks); not pushing." >&2
+    exit 1
+  fi
+  local tree container found
+  tree=$(mktemp -d "${TMPDIR:-/tmp}/sciencehands-image-tree.XXXXXX")
+  container=$(docker create --platform "$2" "$1")
+  if ! docker cp -q "$container:/tmp/sciencehands" "$tree/"; then
+    docker rm -f "$container" >/dev/null
+    rm -rf "$tree"
+    echo "ERROR: could not copy /tmp/sciencehands out of $1 ($2); not pushing." >&2
+    exit 1
+  fi
+  docker rm -f "$container" >/dev/null
+
+  found=$(find "$tree/sciencehands" \( -name "*.env" -o -name ".env" -o -name ".env.*" \
        -o -name "*.pem" -o -name "*.key" -o -name "id_rsa*" -o -name "id_ed25519*" \
        -o -name ".claude" -o -name "settings.local.json" -o -name "*.log" \) \
-       ! -name "*.example" 2>/dev/null')
+       ! -name "*.example" | sed "s|^$tree|/tmp|")
   if [ -n "$found" ]; then
+    rm -rf "$tree"
     echo "ERROR: $1 ($2) contains credential-like or local files; not pushing:" >&2
     echo "$found" >&2
     exit 1
@@ -119,15 +137,6 @@ check_no_secrets() {
 
   # File names only catch known shapes; scan the contents too. gitleaks knows
   # generic API keys (the 1.9.0 key had no provider-specific shape).
-  if ! command -v gitleaks >/dev/null 2>&1; then
-    echo "ERROR: gitleaks is required to push (brew install gitleaks); not pushing." >&2
-    exit 1
-  fi
-  local tree container
-  tree=$(mktemp -d "${TMPDIR:-/tmp}/sciencehands-image-tree.XXXXXX")
-  container=$(docker create --platform "$2" "$1")
-  docker cp -q "$container:/tmp/sciencehands" "$tree/"
-  docker rm -f "$container" >/dev/null
   if ! gitleaks dir "$tree/sciencehands" --redact --no-banner; then
     rm -rf "$tree"
     echo "ERROR: gitleaks found possible secrets in $1 ($2):/tmp/sciencehands; not pushing." >&2

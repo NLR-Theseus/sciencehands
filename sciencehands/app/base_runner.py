@@ -1499,8 +1499,9 @@ def _agent_credential_copies() -> list[tuple[Path, str]]:
     Copied rather than bind-mounted: on native Linux a mount keeps the host owner
     and mode, so uid 10001 cannot read a ``0600`` key, and loosening the host file
     would expose it to every local user. ``container_access.copy_into_container``
-    delivers them owned by the agent with modes intact. Read once at session start;
-    restart a session to pick up a replaced key.
+    delivers them owned by the agent with modes intact. Copied at session start,
+    and again before a new trigger is handled if the host files changed (see
+    ``_refresh_agent_credentials``), so a renewed key reaches a running session.
     """
     copies: list[tuple[Path, str]] = []
     sfapi_host = paths.sciencehands_home() / ".superfacility"
@@ -1531,6 +1532,40 @@ def _agent_credential_copies() -> list[tuple[Path, str]]:
         elif not (sfapi_host.exists() and Path(container_key).is_relative_to(sfapi_host)):
             copies.append((sfapi_key.resolve(), container_key))
     return copies
+
+
+def _refresh_agent_credentials(
+    container_id: Optional[str],
+    copies: list[tuple[Path, str]],
+    copied_stamp: Optional[tuple],
+    agent_name: str,
+    *,
+    copy: Callable = container_access.copy_into_container,
+) -> Optional[tuple]:
+    """Copy the HPC credentials into the container if they changed on the host.
+
+    ``copied_stamp`` is the ``container_access.copies_stamp`` the container
+    holds, or None if nothing was copied yet. Returns the new stamp, or None if
+    the copy failed, so the next call tries again. Warns rather than fails: only
+    HPC tools need these, and every other role must still run.
+    """
+    if not copies:
+        return copied_stamp
+    stamp = container_access.copies_stamp(copies)
+    if stamp == copied_stamp:
+        return copied_stamp
+    try:
+        copy(container_id, copies)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        print(
+            f"[runner] [{agent_name}] HPC credentials unavailable in the "
+            f"container: {e}",
+            file=sys.stderr,
+        )
+        return None
+    if copied_stamp is not None:
+        print(f"[runner] [{agent_name}] HPC credentials changed on the host; copied them again")
+    return stamp
 
 
 def _wait_for_control(repo: str, issue_number: Optional[int], session_id: Optional[str] = None) -> None:
@@ -1875,18 +1910,12 @@ def run_agent_session(
         volumes=volumes
         #detach_logs=False
     ) as workspace:
-        # Before any MCP server starts: they read these at launch. Warn rather than
-        # fail — only HPC tools need them, and every other role must still run.
-        try:
-            container_access.copy_into_container(
-                getattr(workspace, "_container_id", None), _agent_credential_copies()
-            )
-        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
-            print(
-                f"[runner] [{agent_name}] HPC credentials unavailable in the "
-                f"container: {e}",
-                file=sys.stderr,
-            )
+        # Before any MCP server starts: they read these at launch. Copied again
+        # before each new trigger if the host files changed.
+        credential_copies = _agent_credential_copies()
+        credential_stamp = _refresh_agent_credentials(
+            getattr(workspace, "_container_id", None), credential_copies, None, agent_name,
+        )
 
         # Set up container: credentials + repo clone
         auth_url = ghhost.clone_url(
@@ -2320,6 +2349,13 @@ def run_agent_session(
                 # --- Check inbox for new triggers ---
                 trigger_files = sorted(inbox_path.glob("trigger_*.json"))
                 new_files = [f for f in trigger_files if f.name not in processed_files]
+                if new_files:
+                    # A key renewed on the host (e.g. a daily SSH certificate)
+                    # reaches the container before the agent's next turn.
+                    credential_stamp = _refresh_agent_credentials(
+                        getattr(workspace, "_container_id", None),
+                        credential_copies, credential_stamp, agent_name,
+                    )
 
                 # Patrick: Currently this loops over new files and processes them (calls the agent) sequentially, which is simpler and more robust.
                 # In the future we could consider parallel processing if needed, but that would require more complex state management

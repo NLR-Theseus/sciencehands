@@ -121,11 +121,15 @@ Desktop's file sharing. The runner therefore:
   them into the container at session start, owned by UID 10001 with their host
   modes, instead of mounting them. A `0600` key stays `0600`, which
   `sfapi_client` requires, and nothing on the host becomes more readable. This
-  is the same on every platform. Restart a session to pick up a replaced key.
+  is the same on every platform. When the host files change, for example a
+  renewed SSH certificate, the runner copies them in again before the session
+  handles its next trigger.
 
 Stores created before this change can contain directories only UID 10001 can
-modify. `clear-sessions` reports them, with a command that removes them through
-a container.
+modify. `clear-sessions` handles them: when deleting a session workspace fails
+with a permission error, it restores ownership to your user with a short root
+container from the agent-server image (no network), then deletes again. If that
+fails, it stops with an error and keeps the session, so you can retry.
 
 ## Prompt viewer
 

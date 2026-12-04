@@ -136,3 +136,63 @@ def test_invalid_corporate_ca_fails_before_container_launch(
     error = ValueError if value == "relative" else FileNotFoundError
     with pytest.raises(error, match="CORPORATE_SSL_PATH"):
         base_runner._agent_credential_volumes(credential_dir)
+
+
+def _renew(path: Path, text: str) -> None:
+    """Rewrite a file and move its mtime, as a renewed key would."""
+    path.write_text(text)
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+
+
+def test_credentials_are_copied_again_only_when_the_host_files_change(tmp_path: Path, capsys):
+    key_dir = tmp_path / "ssh"
+    key_dir.mkdir()
+    key = key_dir / "key"
+    key.write_text("first")
+    copies = [(key_dir, "/work/ssh")]
+    copied = []
+
+    def copy(container_id, items):
+        copied.append((container_id, [(src, dst) for src, dst in items]))
+
+    stamp = base_runner._refresh_agent_credentials("cid", copies, None, "agent", copy=copy)
+    assert len(copied) == 1
+    assert "changed on the host" not in capsys.readouterr().out
+
+    # A trigger with nothing changed copies nothing.
+    assert base_runner._refresh_agent_credentials("cid", copies, stamp, "agent", copy=copy) == stamp
+    assert len(copied) == 1
+
+    # A renewed key and a new file in the directory are both noticed.
+    _renew(key, "renewed")
+    stamp = base_runner._refresh_agent_credentials("cid", copies, stamp, "agent", copy=copy)
+    assert len(copied) == 2
+    assert "changed on the host; copied them again" in capsys.readouterr().out
+    (key_dir / "key-cert.pub").write_text("cert")
+    base_runner._refresh_agent_credentials("cid", copies, stamp, "agent", copy=copy)
+    assert len(copied) == 3
+
+
+def test_a_failed_credential_copy_warns_and_is_retried(tmp_path: Path, capsys):
+    key = tmp_path / "key"
+    key.write_text("k")
+    copies = [(key, "/work/ssh/key")]
+    attempts = []
+
+    def failing(container_id, items):
+        attempts.append(container_id)
+        raise RuntimeError("copy denied")
+
+    stamp = base_runner._refresh_agent_credentials("cid", copies, None, "agent", copy=failing)
+    assert stamp is None
+    assert "HPC credentials unavailable in the container: copy denied" in capsys.readouterr().err
+    base_runner._refresh_agent_credentials("cid", copies, stamp, "agent", copy=failing)
+    assert len(attempts) == 2
+
+
+def test_no_credentials_means_no_copy():
+    def copy(*args):
+        raise AssertionError("nothing to copy")
+
+    assert base_runner._refresh_agent_credentials(None, [], None, "agent", copy=copy) is None

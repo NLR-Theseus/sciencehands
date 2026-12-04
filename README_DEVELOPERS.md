@@ -264,7 +264,7 @@ reset. No GitHub/LLM responses or conversation events are mocked.
 ```bash
 # Supply these through the deployment's normal environment; do not commit secrets.
 export SCIENCEHANDS_LIVE_GH_REPO=OWNER/test-repo
-export SCIENCEHANDS_AGENT_SERVER_IMAGE=ghcr.io/nlr-theseus/agent-server-source-theseus:1.9.0
+export SCIENCEHANDS_AGENT_SERVER_IMAGE=ghcr.io/nlr-theseus/agent-server-source-theseus:0.1.0
 # Also required: GH_TOKEN (human account), SCIENCEHANDS_GH_APP_CLIENT_ID,
 # SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH, LLM_API_KEY, LLM_BASE_URL.
 # Optional: LLM_MODEL; defaults to litellm_proxy/gpt-5-mini.

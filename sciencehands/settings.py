@@ -99,7 +99,7 @@ class Setting:
 #: overrides it. The ONE place the version is pinned: docs and examples use a
 #: <VERSION> placeholder and point here. Bump it after publishing a new image
 #: with docker/build.sh; tags: https://github.com/orgs/NLR-Theseus/packages/container/package/agent-server-source-theseus
-DEFAULT_AGENT_SERVER_IMAGE = "ghcr.io/nlr-theseus/agent-server-source-theseus:1.9.0"
+DEFAULT_AGENT_SERVER_IMAGE = "ghcr.io/nlr-theseus/agent-server-source-theseus:0.1.0"
 
 #: What to do when no GitHub App is configured. ScienceHands' agents always act as
 #: a GitHub App (a bot identity of their own); a personal access token is not

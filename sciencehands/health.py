@@ -299,32 +299,56 @@ def _probe_with_credentials(
     copies: Sequence[tuple[Path, str]],
     *,
     run: Run,
-) -> subprocess.CompletedProcess:
+) -> tuple[subprocess.CompletedProcess, Optional[str]]:
+    """Run the probe in a container holding copies of the HPC credentials.
+
+    Returns the probe's process and, if the credentials could not be copied in,
+    why. A failed copy only affects the HPC checks, so the probe still runs, as
+    the agent runner still starts an agent. Docker setup failures, including
+    timeouts, raise RuntimeError: they are about the container, not about any
+    one check. Only the probe's own timeout escapes as TimeoutExpired.
+    """
     from sciencehands.app import container_access
 
     argv = ["docker", "create", "--entrypoint", "/bin/sh"]
     for mount in mounts:
         argv += ["-v", mount]
     argv += [image_ref, "-c", "while :; do sleep 3600; done"]
-    created = run(argv, check=True, capture_output=True, text=True, timeout=120)
+    try:
+        created = run(argv, check=True, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired as e:
+        raise RuntimeError(f"docker create did not finish in {e.timeout}s") from e
     container_id = created.stdout.strip()
     if not container_id:
         raise RuntimeError("Docker did not return a health container ID")
     try:
-        run(["docker", "start", container_id], check=True, capture_output=True, text=True, timeout=120)
-        container_access.copy_into_container(container_id, copies, run=run)
+        try:
+            run(["docker", "start", container_id], check=True,
+                capture_output=True, text=True, timeout=120)
+        except subprocess.TimeoutExpired as e:
+            raise RuntimeError(f"docker start did not finish in {e.timeout}s") from e
+        copy_error = None
+        try:
+            container_access.copy_into_container(container_id, copies, run=run)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+            copy_error = str(e)
         argv = ["docker", "exec", "-i"]
         for key in probe_env:
             argv += ["-e", key]
         argv += [container_id, PROBE_PYTHON, "-"]
-        return run(
+        done = run(
             argv, input=Path(health_probe.__file__).read_text(),
             capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
             env={**os.environ, **probe_env},
         )
+        return done, copy_error
     finally:
-        run(["docker", "rm", "-f", container_id], check=True,
-            capture_output=True, text=True, timeout=120)
+        # Best effort: a failed cleanup must not replace the probe's outcome.
+        try:
+            run(["docker", "rm", "-f", container_id],
+                capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.SubprocessError):
+            pass
 
 
 def in_container(
@@ -359,9 +383,12 @@ def in_container(
         argv += ["-v", mount]
     argv += [image_ref, "-"]
 
+    copy_error: Optional[str] = None
     try:
         if copies:
-            done = _probe_with_credentials(image_ref, mounts, probe_env, copies, run=run)
+            done, copy_error = _probe_with_credentials(
+                image_ref, mounts, probe_env, copies, run=run
+            )
         else:
             done = run(
                 argv,
@@ -386,9 +413,18 @@ def in_container(
             if hpc_configured(env):
                 results.append(Result("HPC credentials", SKIPPED, "agent-server probe failed"))
         return results
+    if copy_error is not None:
+        # The probe's own HPC credentials result would only say the key is
+        # missing; report why instead.
+        results.append(Result(
+            "HPC credentials", ERROR,
+            f"could not copy them into the container: {copy_error}",
+        ))
     for line in (done.stdout or "").splitlines():
         if line.startswith(health_probe.MARKER):
             reported = json.loads(line[len(health_probe.MARKER):])
+            if copy_error is not None:
+                reported = [r for r in reported if r["name"] != "HPC credentials"]
             return [Result(r["name"], r["status"], r["detail"]) for r in reported] + results
     tail = (done.stderr or done.stdout or "").strip()[-800:]
     results.append(Result(
@@ -397,7 +433,7 @@ def in_container(
     ))
     if hpc_dir is not None:
         results.append(Result("MCP server hpc", SKIPPED, "agent-server probe failed"))
-        if hpc_configured(env):
+        if hpc_configured(env) and copy_error is None:
             results.append(Result("HPC credentials", SKIPPED, "agent-server probe failed"))
     return results
 

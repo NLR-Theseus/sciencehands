@@ -61,6 +61,22 @@ def test_failed_setfacl_falls_back_with_reason(tmp_path, capsys):
     assert "Operation not supported" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize("host_uid", [1000, ca.AGENT_UID])
+def test_acl_names_each_user_once(tmp_path, monkeypatch, host_uid):
+    # setfacl rejects a duplicate entry, so a host user with the agent's uid
+    # must get one named entry, not a failed grant and a 0777 fallback.
+    monkeypatch.setattr(ca.os, "getuid", lambda: host_uid)
+    calls = []
+    ca.grant_agent_dir_access(
+        tmp_path, blocker=lambda: None, run=lambda args, **kw: calls.append(args),
+    )
+    spec = calls[0][2].split(",")
+    access = [e for e in spec if not e.startswith("d:")]
+    named = [e for e in access if e.startswith("u:") and e != "u::rwx"]
+    assert sorted(named) == sorted({f"u:{ca.AGENT_UID}:rwx", f"u:{host_uid}:rwx"})
+    assert len(named) == len(set(named))
+
+
 @pytest.mark.skipif(
     platform.system() != "Linux" or shutil.which("setfacl") is None,
     reason="needs Linux setfacl",

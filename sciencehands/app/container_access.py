@@ -110,8 +110,11 @@ def grant_agent_dir_access(
     """
     reason = blocker()
     if reason is None:
-        me = os.getuid()
-        entries = f"u::rwx,u:{AGENT_UID}:rwx,u:{me}:rwx,g::---,m::rwx,o::---"
+        # Named entries for both users; one entry when they are the same uid,
+        # since setfacl rejects a duplicate.
+        users = dict.fromkeys([AGENT_UID, os.getuid()])
+        named = "".join(f"u:{uid}:rwx," for uid in users)
+        entries = f"u::rwx,{named}g::---,m::rwx,o::---"
         defaults = ",".join(f"d:{entry}" for entry in entries.split(","))
         try:
             run(
@@ -145,6 +148,30 @@ def _tar_for(copies: Iterable[Tuple[Path, str]]) -> bytes:
         for source, destination in copies:
             tar.add(str(source), arcname=destination.lstrip("/"), filter=_as_agent)
     return buffer.getvalue()
+
+
+def copies_stamp(copies: Iterable[Tuple[Path, str]]) -> tuple:
+    """Path, mtime and size of every file under the copies' host sources.
+
+    Two equal stamps mean nothing to copy again. A file that cannot be read
+    still counts, as an entry without mtime and size, so a later fix is seen.
+    """
+    entries: list[tuple] = []
+    for source, _ in copies:
+        files = [source]
+        if source.is_dir():
+            files = sorted(
+                Path(root) / name
+                for root, dirs, names in os.walk(source)
+                for name in [*dirs, *names]
+            )
+        for path in files:
+            try:
+                st = path.stat()
+                entries.append((str(path), st.st_mtime_ns, st.st_size))
+            except OSError:
+                entries.append((str(path), None, None))
+    return tuple(entries)
 
 
 def copy_into_container(

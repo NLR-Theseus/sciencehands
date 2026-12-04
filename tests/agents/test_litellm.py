@@ -24,7 +24,7 @@ def test_litellm_agent_conversation():
     """Test that agent can be instantiated and conversation created with LiteLLM proxy."""
     llm = LLM(
         model=llm_name,
-        api_key=os.environ.get("LLM_API_KEY"),
+        api_key=os.environ.get("LLM_API_KEY", "sk-1234"),
         base_url="http://0.0.0.0:4000",
     )
 
@@ -50,7 +50,7 @@ def main():
     """Run the interactive agent session (for manual testing only)."""
     llm = LLM(
         model=llm_name,
-        api_key=os.environ.get("LLM_API_KEY"),
+        api_key=os.environ.get("LLM_API_KEY", "sk-1234"),
         base_url="http://0.0.0.0:4000",
     )
 

@@ -384,7 +384,7 @@ def test_health_stages_hpc_credentials_before_probe_and_removes_container(tmp_pa
     assert failures == 0
 
 
-def test_credential_copy_failure_is_reported_and_container_removed(tmp_path):
+def test_credential_copy_failure_is_an_hpc_error_and_other_checks_still_run(tmp_path):
     key = tmp_path / "key.pem"
     key.write_text("test key")
     calls = []
@@ -393,8 +393,13 @@ def test_credential_copy_failure_is_reported_and_container_removed(tmp_path):
         calls.append(argv)
         if argv[1] == "create":
             return subprocess.CompletedProcess(argv, 0, "health-id\n", "")
-        if argv[1] == "exec":
+        if argv[1] == "exec" and "-u" in argv:
             return subprocess.CompletedProcess(argv, 1, b"", b"copy denied")
+        if argv[1] == "exec":
+            return subprocess.CompletedProcess(argv, *_probe_answer(
+                {"name": "LLM", "status": "ok", "detail": "answered"},
+                {"name": "HPC credentials", "status": "error", "detail": "no key"},
+            ))
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     results = health.in_container(
@@ -402,11 +407,15 @@ def test_credential_copy_failure_is_reported_and_container_removed(tmp_path):
         copies=[(key, "/work/ssh/key.pem")], run=run,
     )
     assert calls[-1] == ["docker", "rm", "-f", "health-id"]
-    assert any(r.status == health.ERROR and "copy denied" in r.detail for r in results)
-    assert any(r.name == "HPC credentials" and r.status == health.SKIPPED for r in results)
+    by_name = {r.name: r for r in results}
+    assert by_name["LLM"].status == health.OK
+    hpc = [r for r in results if r.name == "HPC credentials"]
+    assert len(hpc) == 1 and hpc[0].status == health.ERROR
+    assert "copy denied" in hpc[0].detail
+    assert "Agent-server container" not in by_name
 
 
-def test_credential_staging_timeout_removes_container_and_reports_timeout(tmp_path):
+def test_container_setup_timeout_is_a_container_error_not_a_check_timeout(tmp_path):
     key = tmp_path / "key.pem"
     key.write_text("test key")
     calls = []
@@ -424,7 +433,35 @@ def test_credential_staging_timeout_removes_container_and_reports_timeout(tmp_pa
         copies=[(key, "/work/ssh/key.pem")], run=run,
     )
     assert calls[-1] == ["docker", "rm", "-f", "health-id"]
-    assert any(r.status == health.ERROR and "120s" in r.detail for r in results)
+    errors = [r for r in results if r.status == health.ERROR]
+    assert [r.name for r in errors] == ["Agent-server container"]
+    assert "docker start did not finish in 120s" in errors[0].detail
+
+
+@pytest.mark.parametrize("failure", [
+    subprocess.CalledProcessError(1, ["docker", "rm"], stderr="daemon busy"),
+    subprocess.TimeoutExpired(["docker", "rm"], 120),
+])
+def test_failed_container_cleanup_keeps_the_probe_results(tmp_path, failure):
+    key = tmp_path / "key.pem"
+    key.write_text("test key")
+
+    def run(argv, **kwargs):
+        if argv[1] == "create":
+            return subprocess.CompletedProcess(argv, 0, "health-id\n", "")
+        if argv[1] == "rm":
+            # What check=True or a hang would produce.
+            raise failure
+        if argv[1] == "exec" and "-u" not in argv:
+            return subprocess.CompletedProcess(argv, *_probe_answer({"name": "LLM", "status": "ok", "detail": "answered"}))
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    results = health.in_container(
+        {**ENV, "HPC_BACKEND": "ssh"}, "img:1", volumes=[], hpc_dir=tmp_path,
+        copies=[(key, "/work/ssh/key.pem")], run=run,
+    )
+    assert {r.name: r.status for r in results}["LLM"] == health.OK
+    assert all(r.status != health.ERROR for r in results)
 
 
 @pytest.mark.docker
@@ -448,11 +485,12 @@ for line in sys.stdin:
         print(json.dumps({"jsonrpc": "2.0", "id": msg["id"], "result": {"tools": []}}), flush=True)
 """
     spec = {"mcp": [{"name": "credentials", "argv": [health.PROBE_PYTHON, "-c", server]}]}
-    done = health._probe_with_credentials(
+    done, copy_error = health._probe_with_credentials(
         os.environ["SCIENCEHANDS_AGENT_SERVER_IMAGE"], [],
         {health_probe.SPEC_ENV: json.dumps(spec)},
         [(key, "/tmp/sciencehands-health-test/key.pem")], run=subprocess.run,
     )
+    assert copy_error is None
     line = next(line for line in done.stdout.splitlines() if line.startswith(health_probe.MARKER))
     result = json.loads(line[len(health_probe.MARKER):])
     assert result[0]["status"] == "ok", result

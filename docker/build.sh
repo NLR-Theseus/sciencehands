@@ -6,11 +6,23 @@ set -e
 # bash build.sh
 
 ## Dev: use a personal image name (no push needed)
-# AGENT_SERVER_REPO=jwillard/agent-server-dev ./build.sh
+# AGENT_SERVER_REPO=OWNER/agent-server-dev ./build.sh
+
+## Dev: build for another platform, e.g. to test the x86 image on an ARM Mac
+## (runs under emulation, so it is slow)
+# bash build.sh --platform linux/amd64
 
 ## Publishing goes to GitHub Container Registry under the NLR-Theseus org.
 ## Log in once with a classic token that has the write:packages scope:
 # echo "$TOKEN" | docker login ghcr.io -u <github-user> --password-stdin
+
+## A push publishes one image for every platform in AGENT_SERVER_PLATFORMS
+## (default linux/amd64 and linux/arm64), so x86 and ARM hosts pull the same
+## tag. Each platform is built and checked locally first. This needs a builder
+## that can build multi-platform images: Docker Desktop with the containerd
+## image store does; on a single Linux host, install emulation
+## (docker run --privileged --rm tonistiigi/binfmt --install all), then
+## `docker buildx create --use`. See docker/README.md.
 
 ## Release: bump patch and push (1.0.0 → 1.0.1)
 # bash build.sh --patch --push
@@ -37,19 +49,30 @@ REPO="${AGENT_SERVER_REPO:-$REPO}"
 TAG="${AGENT_SERVER_TAG:-$VERSION}"
 IMAGE="${REPO}:${TAG}"
 
+# Platforms a pushed image is published for.
+PLATFORMS="${AGENT_SERVER_PLATFORMS:-linux/amd64,linux/arm64}"
+
 # Parse flags
 PUSH=false
 BUMP=false  # patch | minor | major
+PLATFORM=""  # local (non-push) build only; empty means this host's platform
 while [[ "$#" -gt 0 ]]; do
   case $1 in
     --push)   PUSH=true ;;
     --patch)  BUMP=patch ;;
     --minor)  BUMP=minor ;;
     --major)  BUMP=major ;;
+    --platform)
+      [ -n "$2" ] || { echo "--platform needs a value, e.g. linux/amd64"; exit 1; }
+      PLATFORM="$2"; shift ;;
     *) echo "Unknown flag: $1"; exit 1 ;;
   esac
   shift
 done
+if [ "$PUSH" = true ] && [ -n "$PLATFORM" ]; then
+  echo "--platform is for local builds; a push builds AGENT_SERVER_PLATFORMS ($PLATFORMS)." >&2
+  exit 1
+fi
 
 # Bump version if requested
 if [ "$BUMP" != false ]; then
@@ -79,52 +102,71 @@ rsync -a --exclude .git --exclude .venv --exclude .claude \
   ./ "$BUILD_CONTEXT/"
 DOCKERFILE="$BUILD_CONTEXT/docker/Dockerfile"
 
-echo "Building $IMAGE..."
-docker build -f "$DOCKERFILE" -t "$IMAGE" "$BUILD_CONTEXT"
-
 # Refuse to publish an image that carries credential files or a builder's local
 # state. Earlier images shipped a secrets.env, and 1.9.0 a
 # .claude/settings.local.json holding an LLM gateway key.
+# The checks read a copy of /tmp/sciencehands taken from the image without
+# running it, so checking another platform's image needs no emulation.
+# Usage: check_no_secrets IMAGE PLATFORM
 check_no_secrets() {
-  local found
-  found=$(docker run --rm --user root --entrypoint sh "$1" -c \
-    'find /tmp/sciencehands \( -name "*.env" -o -name ".env" -o -name ".env.*" \
+  if ! command -v gitleaks >/dev/null 2>&1; then
+    echo "ERROR: gitleaks is required to push (brew install gitleaks); not pushing." >&2
+    exit 1
+  fi
+  local tree container found
+  tree=$(mktemp -d "${TMPDIR:-/tmp}/sciencehands-image-tree.XXXXXX")
+  container=$(docker create --platform "$2" "$1")
+  if ! docker cp -q "$container:/tmp/sciencehands" "$tree/"; then
+    docker rm -f "$container" >/dev/null
+    rm -rf "$tree"
+    echo "ERROR: could not copy /tmp/sciencehands out of $1 ($2); not pushing." >&2
+    exit 1
+  fi
+  docker rm -f "$container" >/dev/null
+
+  found=$(find "$tree/sciencehands" \( -name "*.env" -o -name ".env" -o -name ".env.*" \
        -o -name "*.pem" -o -name "*.key" -o -name "id_rsa*" -o -name "id_ed25519*" \
        -o -name ".claude" -o -name "settings.local.json" -o -name "*.log" \) \
-       ! -name "*.example" 2>/dev/null')
+       ! -name "*.example" | sed "s|^$tree|/tmp|")
   if [ -n "$found" ]; then
-    echo "ERROR: $1 contains credential-like or local files; not pushing:" >&2
+    rm -rf "$tree"
+    echo "ERROR: $1 ($2) contains credential-like or local files; not pushing:" >&2
     echo "$found" >&2
     exit 1
   fi
 
   # File names only catch known shapes; scan the contents too. gitleaks knows
   # generic API keys (the 1.9.0 key had no provider-specific shape).
-  if ! command -v gitleaks >/dev/null 2>&1; then
-    echo "ERROR: gitleaks is required to push (brew install gitleaks); not pushing." >&2
-    exit 1
-  fi
-  local tree container
-  tree=$(mktemp -d "${TMPDIR:-/tmp}/sciencehands-image-tree.XXXXXX")
-  container=$(docker create "$1")
-  docker cp -q "$container:/tmp/sciencehands" "$tree/"
-  docker rm -f "$container" >/dev/null
   if ! gitleaks dir "$tree/sciencehands" --redact --no-banner; then
     rm -rf "$tree"
-    echo "ERROR: gitleaks found possible secrets in $1:/tmp/sciencehands; not pushing." >&2
+    echo "ERROR: gitleaks found possible secrets in $1 ($2):/tmp/sciencehands; not pushing." >&2
     exit 1
   fi
   rm -rf "$tree"
 }
 
-if [ "$PUSH" = true ]; then
-  check_no_secrets "$IMAGE"
-  echo "Pushing $IMAGE..."
-  docker push "$IMAGE"
-  # Also tag and push as latest
-  docker tag "$IMAGE" "${REPO}:latest"
-  docker push "${REPO}:latest"
-  echo "Pushed $IMAGE and tagged as latest"
+if [ "$PUSH" != true ]; then
+  echo "Building $IMAGE${PLATFORM:+ for $PLATFORM}..."
+  docker buildx build ${PLATFORM:+--platform "$PLATFORM"} --load \
+    -f "$DOCKERFILE" -t "$IMAGE" "$BUILD_CONTEXT"
+  echo "Done. Image: $IMAGE"
+  exit 0
 fi
 
-echo "Done. Image: $IMAGE"
+# Push: build and check every platform locally, then publish them together
+# under one tag. The publish step reuses the cached layers of the checked
+# builds, from the same build context.
+IFS=',' read -r -a PLATFORM_LIST <<< "$PLATFORMS"
+for platform in "${PLATFORM_LIST[@]}"; do
+  check_tag="${IMAGE}-check-${platform//\//-}"
+  echo "Building $check_tag for $platform..."
+  docker buildx build --platform "$platform" --load \
+    -f "$DOCKERFILE" -t "$check_tag" "$BUILD_CONTEXT"
+  check_no_secrets "$check_tag" "$platform"
+  docker image rm "$check_tag" >/dev/null
+done
+
+echo "Pushing $IMAGE and ${REPO}:latest for $PLATFORMS..."
+docker buildx build --platform "$PLATFORMS" --push \
+  -f "$DOCKERFILE" -t "$IMAGE" -t "${REPO}:latest" "$BUILD_CONTEXT"
+echo "Done. Pushed $IMAGE and ${REPO}:latest for $PLATFORMS"

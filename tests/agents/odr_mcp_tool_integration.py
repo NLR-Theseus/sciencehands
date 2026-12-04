@@ -8,6 +8,7 @@ Requires Docker and a host LiteLLM proxy. Reads LLM_API_KEY and optional
 CORPORATE_SSL_PATH from the environment or checkout secrets.env. This incurs
 real model usage. Only ODR is enabled; research concurrency and iterations are
 bounded, and web search is disabled to keep the accounting probe small.
+--base-url overrides LLM_BASE_URL; both accept HTTP(S) gateway-IP URLs.
 """
 
 from __future__ import annotations
@@ -20,6 +21,7 @@ import os
 import shlex
 import subprocess
 from datetime import datetime
+from collections.abc import Mapping
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
@@ -144,15 +146,34 @@ def verify_accounting(conversation, workspace: DockerWorkspace, output: Path) ->
     print(json.dumps(summary, indent=2))
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
+def _llm_base_url(value: str) -> str:
+    try:
+        parsed = urlsplit(value)
+        valid = parsed.scheme in {"http", "https"} and parsed.hostname and (
+            parsed.port is None or parsed.port > 0
+        )
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f"Invalid LiteLLM URL: {exc}") from exc
+    if not valid:
+        raise argparse.ArgumentTypeError("LiteLLM URL must be an absolute HTTP(S) URL")
+    return value.rstrip("/")
+
+
+def _parse_args(
+    parser: argparse.ArgumentParser,
+    argv: list[str] | None = None,
+    environ: Mapping[str, str] | None = None,
+) -> argparse.Namespace:
+    environ = os.environ if environ is None else environ
     parser.add_argument("--agent-role", choices=["cosolver"], default="cosolver")
     parser.add_argument("--llm", default="litellm_proxy/gpt-5-mini")
     parser.add_argument(
-        "--image", default=os.environ.get("SCIENCEHANDS_AGENT_SERVER_IMAGE"),
+        "--image", default=environ.get("SCIENCEHANDS_AGENT_SERVER_IMAGE"),
     )
     parser.add_argument(
-        "--base-url", default="http://host.docker.internal:4000/v1",
+        "--base-url",
+        default=environ.get("LLM_BASE_URL", "http://host.docker.internal:4000/v1"),
+        type=_llm_base_url,
         help="LiteLLM URL reachable from inside Docker.",
     )
     parser.add_argument(
@@ -161,13 +182,15 @@ def main() -> None:
         help="Host directory for accounting evidence.",
     )
     parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if not args.image:
         parser.error("Set --image or SCIENCEHANDS_AGENT_SERVER_IMAGE to the rebuilt image")
-    if urlsplit(args.base_url).hostname not in {
-        "host.docker.internal", "localhost", "127.0.0.1",
-    }:
-        parser.error("--base-url must address the local LiteLLM proxy")
+    return args
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    args = _parse_args(parser)
     secrets = dotenv_values(ROOT / "secrets.env")
     api_key = os.environ.get("LLM_API_KEY") or secrets.get("LLM_API_KEY")
     if not api_key:

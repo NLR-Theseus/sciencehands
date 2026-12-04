@@ -2216,7 +2216,7 @@ def setup_github_auth(repo: str):
 
     Returns ``(token, manager)``; ``manager`` is None for a pre-minted token.
     """
-    from sciencehands.app.gh_app_auth import InstallationTokenManager, write_token_file
+    from sciencehands.app.gh_app_auth import InstallationTokenManager, publish_agent_token
 
     auth_dir = Path(
         os.getenv("SCIENCEHANDS_AUTH_DIR", str(Path.home() / ".sciencehands_auth"))
@@ -2238,8 +2238,9 @@ def setup_github_auth(repo: str):
         # inside agent containers (load_github_token prefers the file), so clear it.
         try:
             token_file.unlink(missing_ok=True)
+            (auth_dir / "container" / "gh_token").unlink(missing_ok=True)
         except OSError:
-            pass
+            raise RuntimeError(f"Could not remove stale GitHub App token files in {auth_dir}")
         print(
             f"[{utc_now_iso()}] GitHub App auth: using the pre-minted installation "
             "token in GH_TOKEN (no App settings; not rotated, expires within ~1h)"
@@ -2249,7 +2250,7 @@ def setup_github_auth(repo: str):
     def _publish(tok: str) -> None:
         os.environ["GH_TOKEN"] = tok
         os.environ["GITHUB_TOKEN"] = tok
-        write_token_file(token_file, tok)
+        publish_agent_token(auth_dir, tok)
 
     mgr.on_rotate = _publish
     token = mgr.current()

@@ -15,8 +15,12 @@ so later changes to a default still reach everyone who accepted it.
 from __future__ import annotations
 
 import getpass
+import ipaddress
+import json
 import os
+import platform
 import stat
+import subprocess
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,6 +45,59 @@ HPC_KEYS = (
 Verifier = Callable[[Dict[str, str], str], str]
 
 
+ProxyDiscovery = Callable[[Callable[[str], None]], Optional[str]]
+
+
+def _linux_proxy_url(
+    say: Callable[[str], None],
+    *,
+    system: Optional[str] = None,
+    run: Callable[..., subprocess.CompletedProcess] = subprocess.run,
+    environ: Optional[Mapping[str, str]] = None,
+) -> Optional[str]:
+    """The LiteLLM URL containers reach on native Linux Docker, or None elsewhere."""
+    environ = os.environ if environ is None else environ
+    if (system or platform.system()) != "Linux":
+        return None
+    try:
+        endpoint = json.loads(run(
+            ["docker", "context", "inspect", "--format", "{{json .Endpoints.docker.Host}}"],
+            check=True, capture_output=True, text=True, timeout=30,
+        ).stdout)
+        if not environ.get("DOCKER_CONTEXT"):
+            endpoint = environ.get("DOCKER_HOST") or endpoint
+        if not isinstance(endpoint, str) or not endpoint.startswith("unix://"):
+            say("    Remote Docker daemon: enter a proxy URL reachable from its containers.")
+            return None
+        info = run(
+            ["docker", "info", "--format", "{{json .SecurityOptions}}|{{.OperatingSystem}}"],
+            check=True, capture_output=True, text=True, timeout=30,
+        ).stdout
+        security_options, _, operating_system = info.partition("|")
+        if "docker desktop" in operating_system.lower():
+            return None
+        if "rootless" in " ".join(json.loads(security_options) or []):
+            say("    Rootless Docker: enter a proxy URL reachable from both the host and containers.")
+            return None
+        gateway = run(
+            ["docker", "network", "inspect", "bridge", "--format",
+             "{{(index .IPAM.Config 0).Gateway}}"],
+            check=True, capture_output=True, text=True, timeout=30,
+        ).stdout.strip()
+        address = ipaddress.ip_address(gateway)
+        host = f"[{address}]" if address.version == 6 else str(address)
+        say("    Native Linux Docker detected. Bind the proxy to the Docker bridge so")
+        say("    containers can reach it without exposing it to your network:")
+        say(f"      litellm --config litellm/config.yaml --host {address}")
+        say("    The host firewall must allow access from Docker containers.")
+        return f"http://{host}:4000/"
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        detail = exc.stderr.strip() if isinstance(exc, subprocess.CalledProcessError) and exc.stderr else str(exc)
+        say(f"    Could not discover the Docker bridge gateway: {detail}")
+        say("    Enter a proxy URL reachable from both the host and Docker containers.")
+        return None
+
+
 @dataclass
 class Prompter:
     ask: Callable[[str], str] = input
@@ -57,8 +114,12 @@ class Prompter:
 
 
 class Wizard:
-    def __init__(self, target: Path, res: st.Resolution, prompter: Prompter):
+    def __init__(
+        self, target: Path, res: st.Resolution, prompter: Prompter,
+        discover_proxy: ProxyDiscovery = _linux_proxy_url,
+    ):
         self.target = target
+        self.discover_proxy = discover_proxy
         self.res = res
         self.p = prompter
         self.in_file = st.read_env_file(target)
@@ -83,21 +144,31 @@ class Wizard:
             shown = st.mask(self.in_file[name]) if secret else self.in_file[name]
             return f"keep {shown}"
         source = self.res.source(name)
+        if source == "secrets.env" and not secret:
+            return f"keep {self.res.get(name)} from secrets.env"
         if source and source != "default":
             return f"keep using the value from {source}"
         default = self.res.get(name) if source == "default" else ""
         return suggested or default or "skip"
 
-    def field(self, name: str, label: str, *, suggested: Optional[str] = None) -> str:
+    def field(
+        self, name: str, label: str, *, suggested: Optional[str] = None,
+        persist_suggested: bool = False, required: bool = False,
+    ) -> str:
         setting = st.BY_NAME[name]
         hint = self._hint(name, suggested, setting.secret)
+        if required and hint == "skip":
+            hint = "required"
         prompt = f"  {label} [{hint}]: "
         raw = (self.p.ask_secret(prompt) if setting.secret else self.p.ask(prompt)).strip()
         if raw == CLEAR:
             self.updates[name] = None
             return ""
         if not raw:
-            if suggested and name not in self.in_file and not self.res.source(name):
+            if suggested and name not in self.in_file and (
+                not self.res.source(name)
+                or (persist_suggested and self.res.source(name) == "default")
+            ):
                 self.updates[name] = suggested
             return self.current(name)
         value = st.expand_value(setting, raw)
@@ -162,7 +233,10 @@ class Wizard:
         self.app_auth = bool(self.field("SCIENCEHANDS_GH_APP_CLIENT_ID", "App Client ID"))
         if self.app_auth:
             while True:
-                path = self.field("SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH", "Private key (.pem) path")
+                path = self.field(
+                    "SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH", "Private key (.pem) path",
+                    required=True,
+                )
                 if not path:
                     self.p.say("    A private key is required for the App.")
                     continue
@@ -187,7 +261,30 @@ class Wizard:
     def llm(self) -> None:
         self.p.say("\n=== LLM (LiteLLM proxy) ===")
         self.field("LLM_MODEL", "Model")
-        self.field("LLM_BASE_URL", "Proxy URL, as seen from a container")
+        suggested = None
+        source = self.res.source("LLM_BASE_URL")
+        if "LLM_BASE_URL" not in self.in_file and source == "default":
+            suggested = self.discover_proxy(self.p.say)
+        elif (
+            "LLM_BASE_URL" not in self.in_file
+            and source == "secrets.env"
+        ):
+            discovered = self.discover_proxy(self.p.say)
+            if discovered and discovered != self.current("LLM_BASE_URL"):
+                current = self.current("LLM_BASE_URL")
+                if self.p.yes(
+                    f"    Keep using {current} from secrets.env, or switch to "
+                    f"{discovered} (recommended on native Linux)? Switch?",
+                    False,
+                ):
+                    self.updates["LLM_BASE_URL"] = discovered
+                    self.secrets_updates["LLM_BASE_URL"] = discovered
+                    self.field("LLM_API_KEY", "API key")
+                    return
+        self.field(
+            "LLM_BASE_URL", "Proxy URL, as seen from a container",
+            suggested=suggested, persist_suggested=True,
+        )
         self.field("LLM_API_KEY", "API key")
 
     def agent_server(self) -> None:
@@ -339,10 +436,11 @@ def run_init(
     prompter: Optional[Prompter] = None,
     preflight: Optional[Callable[..., list]] = None,
     verify: Verifier = verify_github,
+    discover_proxy: ProxyDiscovery = _linux_proxy_url,
     health: Optional["HealthCheck"] = None,
 ) -> int:
     p = prompter or Prompter()
-    wizard = Wizard(target, st.resolve(env_file=env_file), p)
+    wizard = Wizard(target, st.resolve(env_file=env_file), p, discover_proxy)
     p.say(
         f"Writing host settings to: {target}\n\n"
         f"Enter keeps what is in [brackets]; '{CLEAR}' removes a value from this file. "

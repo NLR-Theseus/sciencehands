@@ -13,6 +13,7 @@ import os
 import shlex
 import shutil
 import socket
+import subprocess
 import sys
 import tempfile
 import time
@@ -33,6 +34,7 @@ from dotenv import dotenv_values
 from sciencehands.openhands_utils import FileLoggingVisualizer
 from sciencehands.app.data_models import Trigger, AgentRole
 from sciencehands.app import control, file_state
+from sciencehands.app import container_access
 from sciencehands.app import conversation_state
 from sciencehands.app import runner_lock
 from sciencehands.app.conversation_health import (
@@ -1345,9 +1347,9 @@ def _conversation_persistence(
 
     host_conv_dir = Path(workspace_dir) / conversation_state.CONVERSATIONS_DIRNAME
     host_conv_dir.mkdir(parents=True, exist_ok=True)
-    # The agent server image runs as non-root (uid=10001 / openhands); chmod
-    # the bind-mounted directory so that user can create conversation subdirs.
-    host_conv_dir.chmod(0o777)
+    # The agent server image runs as non-root (uid=10001 / openhands) and must be
+    # able to create conversation subdirs here.
+    container_access.grant_agent_dir_access(host_conv_dir)
     container_conv_dir = "/sciencehands/conversations"
 
     # Stable per-session secret key (generate once, reuse) so secrets embedded in
@@ -1435,10 +1437,10 @@ def _conversation_persistence(
     conv_subdir = host_conv_dir / conversation_id.hex
     conv_subdir.mkdir(parents=True, exist_ok=True)
     # The agent-server runs as uid=10001; the subdir is created here by the
-    # host user. Without an explicit chmod the dir inherits the host umask
-    # (typically 0o755), leaving uid=10001 with read+execute only — causing
-    # save_meta() to fail with PermissionError → 500 on POST /api/conversations.
-    conv_subdir.chmod(0o777)
+    # host user. Without an explicit grant uid=10001 has read+execute only —
+    # causing save_meta() to fail with PermissionError → 500 on POST
+    # /api/conversations.
+    container_access.grant_agent_dir_access(conv_subdir)
 
     return conversation_id, f"{host_conv_dir}:{container_conv_dir}"
 
@@ -1474,34 +1476,7 @@ def _agent_credential_volumes(host_tmp: Path) -> list[str]:
     container_secrets.chmod(0o644)
     volumes = [f"{container_secrets}:/run/secrets/secrets.env:ro"]
 
-    sfapi_host = paths.sciencehands_home() / ".superfacility"
-    if sfapi_host.exists():
-        volumes.append(f"{sfapi_host}:{sfapi_host}")
-    if Path("/work/ssh").exists():
-        volumes.append("/work/ssh:/work/ssh")
-
     secrets = dotenv_values(source_secrets)
-    # The HPC MCP server reads SFAPI_KEY_PATH verbatim inside the container. If that
-    # path is not mounted, sfapi_client falls back to globbing ~/.superfacility with
-    # the absolute path and every tool fails with "Non-relative patterns are unsupported".
-    sfapi_key_path = secrets.get("SFAPI_KEY_PATH")
-    if sfapi_key_path:
-        sfapi_key = Path(sfapi_key_path).expanduser()
-        container_key = container_home_path(sfapi_key_path)
-        if container_key is None:
-            print(
-                f"[runner] SFAPI_KEY_PATH must be absolute or ~-relative; "
-                f"not mounting {sfapi_key_path!r}",
-                file=sys.stderr,
-            )
-        elif not sfapi_key.exists():
-            print(
-                f"[runner] SFAPI_KEY_PATH does not exist on the host: {sfapi_key}",
-                file=sys.stderr,
-            )
-        elif not (sfapi_host.exists() and Path(container_key).is_relative_to(sfapi_host)):
-            volumes.append(f"{sfapi_key.resolve()}:{container_key}:ro")
-
     # MCP subprocesses load this file themselves rather than inheriting host env.
     corporate_ssl_path = secrets.get("CORPORATE_SSL_PATH")
     if corporate_ssl_path:
@@ -1516,6 +1491,81 @@ def _agent_credential_volumes(host_tmp: Path) -> list[str]:
             )
         volumes.append(f"{corporate_ca.resolve()}:{corporate_ca}:ro")
     return volumes
+
+
+def _agent_credential_copies() -> list[tuple[Path, str]]:
+    """HPC credentials to copy into the agent container, as (host source, container path).
+
+    Copied rather than bind-mounted: on native Linux a mount keeps the host owner
+    and mode, so uid 10001 cannot read a ``0600`` key, and loosening the host file
+    would expose it to every local user. ``container_access.copy_into_container``
+    delivers them owned by the agent with modes intact. Copied at session start,
+    and again before a new trigger is handled if the host files changed (see
+    ``_refresh_agent_credentials``), so a renewed key reaches a running session.
+    """
+    copies: list[tuple[Path, str]] = []
+    sfapi_host = paths.sciencehands_home() / ".superfacility"
+    if sfapi_host.exists():
+        copies.append((sfapi_host, str(sfapi_host)))
+    if Path("/work/ssh").exists():
+        copies.append((Path("/work/ssh"), "/work/ssh"))
+
+    secrets = dotenv_values(settings.secrets_env_file())
+    # The HPC MCP server reads SFAPI_KEY_PATH verbatim inside the container. If that
+    # path is absent there, sfapi_client falls back to globbing ~/.superfacility with
+    # the absolute path and every tool fails with "Non-relative patterns are unsupported".
+    sfapi_key_path = secrets.get("SFAPI_KEY_PATH")
+    if sfapi_key_path:
+        sfapi_key = Path(sfapi_key_path).expanduser()
+        container_key = container_home_path(sfapi_key_path)
+        if container_key is None:
+            print(
+                f"[runner] SFAPI_KEY_PATH must be absolute or ~-relative; "
+                f"not copying {sfapi_key_path!r}",
+                file=sys.stderr,
+            )
+        elif not sfapi_key.exists():
+            print(
+                f"[runner] SFAPI_KEY_PATH does not exist on the host: {sfapi_key}",
+                file=sys.stderr,
+            )
+        elif not (sfapi_host.exists() and Path(container_key).is_relative_to(sfapi_host)):
+            copies.append((sfapi_key.resolve(), container_key))
+    return copies
+
+
+def _refresh_agent_credentials(
+    container_id: Optional[str],
+    copies: list[tuple[Path, str]],
+    copied_stamp: Optional[tuple],
+    agent_name: str,
+    *,
+    copy: Callable = container_access.copy_into_container,
+) -> Optional[tuple]:
+    """Copy the HPC credentials into the container if they changed on the host.
+
+    ``copied_stamp`` is the ``container_access.copies_stamp`` the container
+    holds, or None if nothing was copied yet. Returns the new stamp, or None if
+    the copy failed, so the next call tries again. Warns rather than fails: only
+    HPC tools need these, and every other role must still run.
+    """
+    if not copies:
+        return copied_stamp
+    stamp = container_access.copies_stamp(copies)
+    if stamp == copied_stamp:
+        return copied_stamp
+    try:
+        copy(container_id, copies)
+    except (OSError, RuntimeError, subprocess.SubprocessError) as e:
+        print(
+            f"[runner] [{agent_name}] HPC credentials unavailable in the "
+            f"container: {e}",
+            file=sys.stderr,
+        )
+        return None
+    if copied_stamp is not None:
+        print(f"[runner] [{agent_name}] HPC credentials changed on the host; copied them again")
+    return stamp
 
 
 def _wait_for_control(repo: str, issue_number: Optional[int], session_id: Optional[str] = None) -> None:
@@ -1811,10 +1861,16 @@ def run_agent_session(
         # Mount the DIRECTORY, never the file: rotation is an atomic rename, which
         # swaps the inode — a file-level bind mount pins the original inode, so
         # agents would keep reading the very first token long after it expired.
-        volumes.append(f"{auth_dir_host}:{CONTAINER_AUTH_DIR}:ro")
+        container_auth_dir = auth_dir_host / "container"
+        if not (container_auth_dir / "gh_token").is_file():
+            raise RuntimeError(
+                "Container-readable GitHub App token is missing; restart the "
+                "daemon with the updated token publisher before launching agents."
+            )
+        volumes.append(f"{container_auth_dir}:{CONTAINER_AUTH_DIR}:ro")
         print(
             f"[runner] [{agent_name}] GitHub App auth: mounting rotating token dir "
-            f"{auth_dir_host} -> {CONTAINER_AUTH_DIR}"
+            f"{container_auth_dir} -> {CONTAINER_AUTH_DIR}"
         )
     forward_env = [
         "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
@@ -1854,6 +1910,13 @@ def run_agent_session(
         volumes=volumes
         #detach_logs=False
     ) as workspace:
+        # Before any MCP server starts: they read these at launch. Copied again
+        # before each new trigger if the host files changed.
+        credential_copies = _agent_credential_copies()
+        credential_stamp = _refresh_agent_credentials(
+            getattr(workspace, "_container_id", None), credential_copies, None, agent_name,
+        )
+
         # Set up container: credentials + repo clone
         auth_url = ghhost.clone_url(
             f"{owner}/{repo_name}", None if app_auth else gh_token, gh_host
@@ -2286,6 +2349,13 @@ def run_agent_session(
                 # --- Check inbox for new triggers ---
                 trigger_files = sorted(inbox_path.glob("trigger_*.json"))
                 new_files = [f for f in trigger_files if f.name not in processed_files]
+                if new_files:
+                    # A key renewed on the host (e.g. a daily SSH certificate)
+                    # reaches the container before the agent's next turn.
+                    credential_stamp = _refresh_agent_credentials(
+                        getattr(workspace, "_container_id", None),
+                        credential_copies, credential_stamp, agent_name,
+                    )
 
                 # Patrick: Currently this loops over new files and processes them (calls the agent) sequentially, which is simpler and more robust.
                 # In the future we could consider parallel processing if needed, but that would require more complex state management

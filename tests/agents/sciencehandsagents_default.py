@@ -6,6 +6,8 @@ This is a modified version of the sciencehandsagents_default test that uses Dock
 instead of a local workspace, allowing the agent to run in an isolated
 Docker container with full environment isolation.
 
+LLM_BASE_URL overrides the container-facing LiteLLM URL, including gateway IPs.
+
 Features:
   - Isolated Docker container for agent execution
   - Environment variable injection
@@ -133,7 +135,7 @@ def run_docker_agent_test(
     llm_model = os.environ.get(
         "LLM_MODEL", "litellm_proxy/gpt-5-mini"
     )
-    llm_base_url = "http://host.docker.internal:4000"
+    llm_base_url = os.environ.get("LLM_BASE_URL", "http://host.docker.internal:4000")
 
     if server_image is None:
         server_image = SCIENCEHANDS_AGENT_SERVER_IMAGE

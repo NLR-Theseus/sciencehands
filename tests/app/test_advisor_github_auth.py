@@ -23,7 +23,7 @@ from sciencehands.common import load_yaml
 from sciencehands.mcp_config import build_mcp_config_agent
 from sciencehands.app import app as app_mod
 from sciencehands.app import base_runner
-from sciencehands.app.gh_app_auth import write_token_file
+from sciencehands.app.gh_app_auth import publish_agent_token, write_token_file
 from sciencehands.app.base_runner import (
     CONTAINER_GH_TOKEN_FILE,
     NO_ROTATING_TOKEN_FILE,
@@ -98,7 +98,7 @@ def runner_git_commands(tmp_path, monkeypatch):
         auth_dir = tmp_path / "auth"
         auth_dir.mkdir(exist_ok=True)
         if rotating:
-            (auth_dir / "gh_token").write_text(BOT)
+            publish_agent_token(auth_dir, BOT)
         else:
             (auth_dir / "gh_token").unlink(missing_ok=True)
         monkeypatch.setenv("SCIENCEHANDS_AUTH_DIR", str(auth_dir))
@@ -148,6 +148,11 @@ def runner_git_commands(tmp_path, monkeypatch):
                 execution_environment="default", workspace_dir=str(tmp_path),
                 inbox_dir=str(tmp_path / "inbox"), agent_name=agent_name,
             )
+        mounts = factory.call_args.kwargs["volumes"]
+        expected_mount = f"{auth_dir / 'container'}:{base_runner.CONTAINER_AUTH_DIR}:ro"
+        assert (expected_mount in mounts) == (
+            rotating and not (agent_name == ADVISOR and advisor_token)
+        )
         if git_only:
             return [command for command in commands if command.startswith("git ") or ".git-credentials" in command]
         return commands
@@ -320,7 +325,9 @@ def test_gh_wrapper_survives_rotation_and_sdk_secret_injection(gh_wrapper, monke
                 conversation,
             )
             assert observation.exit_code == 0
-            assert observation.text.splitlines() == [expected, expected, "pr", "list"]
+            # Interactive Bash may include bracketed-paste mode toggles.
+            output = observation.text.replace("\x1b[?2004l", "").replace("\x1b[?2004h", "")
+            assert output.strip().splitlines() == [expected, expected, "pr", "list"]
     finally:
         executor.close()
 

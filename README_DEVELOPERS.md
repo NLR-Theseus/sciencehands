@@ -32,6 +32,105 @@ The site is published to GitHub Pages only from a repository that sets the repos
 
 See `docker/README.md` for instructions on building your own image from source. You can point `SCIENCEHANDS_AGENT_SERVER_IMAGE` to your custom image for development and testing.
 
+## Docker tests on Linux
+
+GitHub App token rotation publishes a private host token (`0600`) and a
+container-readable copy in an inner directory. The outer auth directory is
+owner-only (`0700`); only its inner `container/` directory is mounted read-only.
+This allows the agent's UID 10001 to read rotating credentials without making
+them accessible to other host users. Both copies are replaced atomically on
+rotation. After upgrading this publisher, restart the daemon and agent sessions
+so existing containers receive the new mount.
+
+Start the Docker daemon and set `SCIENCEHANDS_AGENT_SERVER_IMAGE` to an image
+containing the changes under test. Docker tests are excluded from the default
+pytest selection; use `--run-integration` to enable them.
+
+On Linux, if `host.docker.internal` does not resolve inside the agent container,
+set the following before running the runtime-status live test:
+
+```bash
+export SCIENCEHANDS_RUNTIME_STATUS_TEST_LLM_HOST="$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
+```
+
+This override is consumed only by
+[`test_runtime_status_live.py`](tests/app/test_runtime_status_live.py). It points
+the container at that test's deterministic OpenAI-compatible endpoint on the
+host; it does not change `LLM_BASE_URL` or require a real LLM provider.
+
+```bash
+uv run pytest tests/app/test_runtime_status_live.py::test_runtime_status_refreshes_in_live_agent_server --run-integration -q -s
+```
+
+The command assumes a local Docker daemon and a container using the default
+`bridge` network. For a different network, set the override to its reachable
+host gateway instead. Do not use `127.0.0.1`: inside the container it refers to
+the container, not the host.
+
+Other Docker tests keep their own documented prerequisites and endpoint
+settings. For tests using a host LiteLLM proxy, its container-facing URL must
+also be reachable (for example, use the bridge gateway in `LLM_BASE_URL`, or
+the test-specific URL option, when supported). The runtime-status override
+does not rewrite those URLs or add a Docker hostname mapping. Tests that mock
+Docker do not require this setup.
+
+Docker agent and MCP smoke scripts accept `LLM_BASE_URL`. The ODR accounting
+script's `--base-url` and the corporate-CA test's `ODR_CA_TEST_BASE_URL` take
+precedence over that variable. These ODR options accept absolute HTTP(S) URLs,
+including gateway IPs. For a host-local proxy on Linux:
+
+```bash
+export LLM_BASE_URL="http://$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}'):4000/"
+```
+
+Bind the proxy to the bridge gateway rather than `0.0.0.0`, so containers can
+reach it without exposing it (and its default `sk-1234` key) to your network:
+
+```bash
+litellm --config litellm/config.yaml --host "$(docker network inspect bridge --format '{{(index .IPAM.Config 0).Gateway}}')"
+```
+
+Start Docker first: the gateway address exists only while Docker runs. The host
+firewall must allow container access. Host-side tools reach the proxy at the
+same gateway address, not `localhost`. This configuration does not change the
+runtime-status test's separate fake endpoint.
+
+For an unconfigured `LLM_BASE_URL`, `sciencehands init` detects native Linux
+with a local Docker daemon and offers the resolved bridge-gateway URL. Accepting
+it saves the literal URL, not a shell command. Configured URLs are preserved;
+Docker Desktop retains the hostname default. Remote daemons and discovery
+failures require a manually supplied container-reachable URL.
+If the effective URL comes from the agent secrets file and differs from the
+discovered Linux proxy URL, init shows both values and offers an explicit switch,
+regardless of the existing hostname. Keeping the existing value is the default.
+Switching saves the discovered URL in both host settings and the agent secrets
+file. Shell and host-settings overrides remain unchanged.
+
+### Container file access on native Linux
+
+A bind mount keeps host ownership and mode on native Linux, unlike Docker
+Desktop's file sharing. The runner therefore:
+
+- **Conversation store:** grants the agent's UID 10001 and your user access with
+  a default POSIX ACL, and denies other local users. Files the container creates
+  inherit it, so `clear-sessions` can remove them. It falls back to the previous
+  mode `0777`, with a warning, when `setfacl` is missing (package `acl`), the
+  filesystem lacks ACL support, or Docker remaps container UIDs (rootless or
+  `userns-remap`). macOS and Docker Desktop keep `0777`.
+- **HPC credentials** (`.superfacility`, `SFAPI_KEY_PATH`, `/work/ssh`): copies
+  them into the container at session start, owned by UID 10001 with their host
+  modes, instead of mounting them. A `0600` key stays `0600`, which
+  `sfapi_client` requires, and nothing on the host becomes more readable. This
+  is the same on every platform. When the host files change, for example a
+  renewed SSH certificate, the runner copies them in again before the session
+  handles its next trigger.
+
+Stores created before this change can contain directories only UID 10001 can
+modify. `clear-sessions` handles them: when deleting a session workspace fails
+with a permission error, it restores ownership to your user with a short root
+container from the agent-server image (no network), then deletes again. If that
+fails, it stops with an error and keeps the session, so you can retry.
+
 ## Prompt viewer
 
 Inspect each agent's GitHub trigger prompts and its ordered messages, tool actions, and

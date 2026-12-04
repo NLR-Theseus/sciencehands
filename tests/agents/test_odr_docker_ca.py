@@ -6,7 +6,10 @@ Run with an agent-server image containing ODR dependencies and a running host pr
 
 ODR_CA_TEST_SECRETS selects the host secrets.env (default: checkout secrets.env).
 ODR_CA_TEST_CERTIFICATE overrides its CORPORATE_SSL_PATH.
-ODR_CA_TEST_BASE_URL defaults to http://host.docker.internal:4000/v1.
+ODR_CA_TEST_BASE_URL overrides LLM_BASE_URL, falling back to
+http://host.docker.internal:4000/v1. HTTP(S) gateway-IP URLs are supported.
+On Linux, the test probes hostname resolution inside the image and adds
+host.docker.internal:host-gateway only when the hostname does not resolve.
 ODR_CA_TEST_MODEL defaults to gpt-5-mini. This test incurs real model usage.
 The checkout's ODR source is mounted read-only over the image's bundled copy.
 """
@@ -16,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import platform
 import shutil
 import subprocess
 import uuid
@@ -33,12 +37,96 @@ from mcp.types import TextContent
 from sciencehands import settings
 from sciencehands.app import base_runner
 from sciencehands.common import load_yaml
+from tests.agents.odr_mcp_tool_integration import _llm_base_url
 
 
 PAPER_ID = "1706.03762"
 PAPER_TITLE = "Attention Is All You Need"
 TIMEOUT_SECONDS = 900
 ODR_ROOT = "/tmp/sciencehands/thes_mcp/third_party/odr"
+
+HOST_RESOLUTION_PROBE = """
+import socket
+import sys
+
+try:
+    socket.getaddrinfo("host.docker.internal", None)
+except socket.gaierror:
+    sys.exit(10)
+"""
+
+
+_PROBE_COMMAND = [
+    "docker", "run", "--rm", "--user", "10001:10001",
+    "--entrypoint", "/agent-server/.venv/bin/python",
+]
+
+
+def _docker_host_args(
+    image: str,
+    base_url: str,
+    *,
+    system: str | None = None,
+    run=subprocess.run,
+) -> list[str]:
+    """``--add-host`` only where the image cannot resolve host.docker.internal."""
+    if (system or platform.system()) != "Linux" or urlsplit(base_url).hostname != "host.docker.internal":
+        return []
+    result = run(
+        [*_PROBE_COMMAND, image, "-c", HOST_RESOLUTION_PROBE],
+        check=False, capture_output=True, text=True, timeout=30,
+    )
+    if result.returncode == 10:
+        return ["--add-host", "host.docker.internal:host-gateway"]
+    result.check_returncode()
+    return []
+
+
+def _configured_llm_base_url(environ=None) -> str:
+    environ = os.environ if environ is None else environ
+    return _llm_base_url(
+        environ.get("ODR_CA_TEST_BASE_URL")
+        or environ.get("LLM_BASE_URL")
+        or "http://host.docker.internal:4000/v1"
+    )
+
+
+def _unexpected_probe(*args, **kwargs):
+    raise AssertionError("Docker DNS probe is not needed")
+
+
+@pytest.mark.parametrize(
+    ("system", "base_url"),
+    [
+        ("Darwin", "http://host.docker.internal:4000/v1"),
+        ("Windows", "http://host.docker.internal:4000/v1"),
+        ("Linux", "http://localhost:4000/v1"),
+        ("Linux", "http://172.17.0.1:4000/v1"),
+    ],
+)
+def test_docker_host_args_without_probe(system, base_url):
+    assert _docker_host_args(
+        "test-image", base_url, system=system, run=_unexpected_probe,
+    ) == []
+
+
+@pytest.mark.parametrize("returncode", [0, 10, 125])
+def test_docker_host_args_linux_probe(returncode):
+    calls = []
+
+    def run(args, **kwargs):
+        calls.append(args)
+        return subprocess.CompletedProcess(args, returncode, stdout="", stderr="probe failed")
+
+    url = "http://host.docker.internal:4000/v1"
+    if returncode == 125:
+        with pytest.raises(subprocess.CalledProcessError):
+            _docker_host_args("test-image", url, system="Linux", run=run)
+    else:
+        expected = ["--add-host", "host.docker.internal:host-gateway"] if returncode == 10 else []
+        assert _docker_host_args("test-image", url, system="Linux", run=run) == expected
+    assert calls == [[*_PROBE_COMMAND, "test-image", "-c", HOST_RESOLUTION_PROBE]]
+
 
 # Observe the real download in the server process; never substitute a response or
 # initiate an independent download that could pass while ODR itself failed.
@@ -114,12 +202,7 @@ def test_odr_docker_corporate_ca(
         os.environ.get("LLM_API_KEY") or host_secrets.get("LLM_API_KEY")
     )
     assert api_key, "A LiteLLM API key is required in LLM_API_KEY or host secrets"
-    base_url = os.environ.get(
-        "ODR_CA_TEST_BASE_URL", "http://host.docker.internal:4000/v1"
-    ).rstrip("/")
-    assert urlsplit(base_url).hostname in {"host.docker.internal", "localhost", "127.0.0.1"}, (
-        "ODR_CA_TEST_BASE_URL must address the local LiteLLM proxy"
-    )
+    base_url = _configured_llm_base_url()
     model = os.environ.get("ODR_CA_TEST_MODEL", "gpt-5-mini")
     # Give ODR only the credentials needed for this live test, not GitHub/HPC keys.
     settings.secrets_env_file().write_text("\n".join(
@@ -177,6 +260,7 @@ def test_odr_docker_corporate_ca(
     docker_args = [
         "run", "--rm", "-i", "--name", container_name, "--user", "10001:10001",
     ]
+    docker_args.extend(_docker_host_args(image, base_url))
     for volume in volumes:
         docker_args.extend(["--volume", volume])
     docker_args.extend(["--entrypoint", odr["command"], image, *launch_args])

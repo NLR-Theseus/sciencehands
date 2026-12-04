@@ -167,7 +167,7 @@ def check_squeue(data: dict) -> None:
 
 
 def container_visible(path: str, volumes: list[str]) -> bool:
-    """Whether a host path, as the container resolves it, is covered by a bind mount."""
+    """Whether a host path, as the container resolves it, is covered by a mount or copy."""
     container_path = base_runner.container_home_path(path)
     if container_path is None:
         return False
@@ -282,11 +282,13 @@ def test_cosolver_hpc_mcp_tools_in_docker(tmp_path: Path) -> None:
     host_tmp = tmp_path / "credentials"
     host_tmp.mkdir()
     volumes = base_runner._agent_credential_volumes(host_tmp)
+    credential_copies = base_runner._agent_credential_copies()
     if backend == "sfapi" and not secrets.get("SFAPI_CLIENT_ID"):
         key_path = secrets.get("SFAPI_KEY_PATH")
         assert key_path, "Set SFAPI_KEY_PATH in secrets.env"
-        assert container_visible(key_path, volumes), (
-            f"SFAPI_KEY_PATH={key_path} is not mounted into the agent container: {volumes}"
+        assert container_visible(key_path, [f"{s}:{d}" for s, d in credential_copies]), (
+            f"SFAPI_KEY_PATH={key_path} is not copied into the agent container: "
+            f"{credential_copies}"
         )
     elif backend == "ssh":
         assert secrets.get("SSH_HOST"), "Set SSH_HOST in secrets.env for HPC_BACKEND=ssh"
@@ -320,6 +322,9 @@ def test_cosolver_hpc_mcp_tools_in_docker(tmp_path: Path) -> None:
         platform=detect_platform(),
         volumes=volumes,
     ) as workspace:
+        from sciencehands.app import container_access
+
+        container_access.copy_into_container(workspace._container_id, credential_copies)
         # --- 1. MCP server starts and its tools work, independent of the LLM ---
         result = workspace.execute_command(shlex.join([
             "/agent-server/.venv/bin/python", f"{CONTAINER_PROJECT}/probe_hpc_mcp.py",

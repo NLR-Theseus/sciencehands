@@ -649,7 +649,7 @@ def test_run_checks_skips_in_container_checks_without_the_image():
 
 
 def test_run_checks_counts_failures_from_inside_the_container():
-    image_ref = "ghcr.io/nlr-theseus/agent-server-source-theseus:0.1.0"
+    image_ref = "ghcr.io/nlr-theseus/agent-server-source-theseus:0.1.0-alpha"
     docker = FakeDocker(inspect=(0, "", ""), run=_probe_answer(
         {"name": "LLM", "status": "error", "detail": "HTTP 401"},
         {"name": f"MCP server odr in agent-server image [{image_ref}]", "status": "ok",
@@ -664,7 +664,7 @@ def test_run_checks_counts_failures_from_inside_the_container():
     assert any("[x] error:" in s and "LLM: HTTP 401" in s for s in said)
     assert (
         "  [+] ok:      MCP server odr in agent-server image "
-        "[ghcr.io/nlr-theseus/agent-server-source-theseus:0.1.0]: started and listed 1 tools"
+        "[ghcr.io/nlr-theseus/agent-server-source-theseus:0.1.0-alpha]: started and listed 1 tools"
     ) in said
 
 

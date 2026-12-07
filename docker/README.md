@@ -70,10 +70,10 @@ The build script initializes the Open Deep Research submodule automatically.
 
 ## Build an image
 
-From this directory, build the current checkout:
+From the repository root, build the current checkout:
 
 ```bash
-bash build.sh
+bash docker/build.sh
 ```
 
 The script copies the repository into a temporary build context. The root

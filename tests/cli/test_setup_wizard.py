@@ -384,13 +384,14 @@ def test_superfacility_path_opt_in_is_written_for_agents(answer):
     assert secrets["SFAPI_KEY_PATH"] == expected
     assert secrets["HPC_BACKEND"] == "sfapi"
     assert secrets["SFAPI_SYSTEM"] == "perlmutter"
-    assert secrets["NERSC_PARTITION"] == "debug"
+    assert secrets["NERSC_QOS"] == "debug"
     assert secrets["NERSC_CONSTRAINT"] == "gpu"
-    assert any("Slurm partition (optional) [debug]" in p for p in script.prompts)
+    assert any("Slurm QoS (optional) [debug]" in p for p in script.prompts)
     assert any("Slurm constraint (optional) [gpu]" in p for p in script.prompts)
+    assert "NERSC_PARTITION" not in secrets
     assert any("clientid.txt and priv_key.pem" in p for p in script.prompts)
     assert not any("SFAPI client ID" in p for p in script.prompts)
-    assert all(name not in secrets for name in ("NERSC_ACCOUNT", "NERSC_QOS"))
+    assert "NERSC_ACCOUNT" not in secrets
 
 
 def test_existing_slurm_settings_are_preserved_on_enter():

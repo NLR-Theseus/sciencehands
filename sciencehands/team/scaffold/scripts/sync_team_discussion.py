@@ -180,11 +180,11 @@ def update_discussion(discussion_id: str, body: str, token: str) -> dict:
     return data["updateDiscussion"]["discussion"]
 
 
-def pin_discussion(discussion_id: str, token: str) -> None:
-    """Pinning isn't exposed via the public GraphQL API yet. Skip with a note."""
+def pin_discussion(url: str) -> None:
+    """Ask for the discussion to be pinned: GitHub's API has no mutation for it."""
     print(
-        "Note: pinning must be done manually in the UI. "
-        "GitHub does not expose a pinDiscussion mutation."
+        f"Not pinned: GitHub's API cannot pin discussions. Pin it by hand: open "
+        f"{url} and choose 'Pin discussion'."
     )
 
 
@@ -272,8 +272,7 @@ def main() -> None:
     else:
         d = create_discussion(repo_id, category_id, title, body, token)
         print(f"Created discussion #{d['number']}: {d['url']}")
-        pin_discussion(d["id"], token)
-        print("Pinned.")
+        pin_discussion(d["url"])
         save_state({"id": d["id"], "number": d["number"], "url": d["url"]})
 
 

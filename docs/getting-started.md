@@ -128,8 +128,9 @@ for, installing it, and registering it by hand.
 Do these once per repository, in its **Settings**:
 
 1. **Turn on Discussions** (General → Features → Discussions). The agent team keeps its
-   roster in a pinned discussion. `sciencehands start` refuses to run while Discussions
-   are off.
+   roster in a Team discussion. `sciencehands start` refuses to run while Discussions
+   are off. GitHub's API can't pin discussions, so once the Team discussion appears,
+   pin it yourself (**Pin discussion** on its page) to keep it at the top.
 2. **Protect the default branch** with a branch ruleset (Rules → Rulesets) that requires
    pull requests. Agent work then lands through reviewed pull requests, not direct pushes.
    Use a ruleset, not a classic branch-protection rule: only a ruleset has a bypass list
@@ -245,6 +246,23 @@ Other `start` options:
   [Settings and `sciencehands start`](sciencehands/app.md#settings-and-sciencehands-start).
 
 `scripts/run_app.sh` is deprecated; use `sciencehands start`.
+
+## Using a contributed team
+
+`init` installs the default team, `SH_DEFAULT_TEAM_0`. Other teams come from the
+[sciencehands-awesome-contrib](https://github.com/NLR-Theseus/sciencehands-awesome-contrib)
+submodule, for example `SH_CFD_TEAM_0` for computational fluid dynamics. To use one, set
+it in `~/.config/sciencehands/.env` and restart `sciencehands start`; the daemon installs
+it at startup:
+
+```bash
+SCIENCEHANDS_TEAM='SH_CFD_TEAM_0'
+```
+
+`SH_CFD_TEAM_1` is a leaner variation of the same team. A team can need more than the
+default: models of its own in the LiteLLM proxy, or an HPC connection for its
+simulations. The contrib repository's README describes its teams. See
+[Team overlay system](sciencehands/overlay-system.md) for how a team is installed.
 
 ## Not on github.com?
 

@@ -305,9 +305,11 @@ class Wizard:
                 suggested=str(Path.home() / ".superfacility"),
             )
             self.field("NERSC_ACCOUNT", "Slurm account (optional)")
-            self.field("NERSC_PARTITION", "Slurm partition (optional)", suggested="debug" if is_new_sfapi else None)
+            # Perlmutter selects nodes by constraint and queues by QoS; it has no
+            # partition to pick. The debug QoS starts short test jobs quickly.
+            self.field("NERSC_PARTITION", "Slurm partition (optional)")
             self.field("NERSC_CONSTRAINT", "Slurm constraint (optional)", suggested="gpu" if is_new_sfapi else None)
-            self.field("NERSC_QOS", "Slurm QoS (optional)")
+            self.field("NERSC_QOS", "Slurm QoS (optional)", suggested="debug" if is_new_sfapi else None)
 
     def optional_tokens(self) -> None:
         self.p.say(

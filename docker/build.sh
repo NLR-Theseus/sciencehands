@@ -1,16 +1,16 @@
 #!/bin/bash
 set -e
 
-#### Usage
+#### Usage (from the repository root)
 ## Dev: just rebuild with whatever the current version is to test development changes
-# bash build.sh
+# bash docker/build.sh
 
 ## Dev: use a personal image name (no push needed)
-# AGENT_SERVER_REPO=OWNER/agent-server-dev ./build.sh
+# AGENT_SERVER_REPO=OWNER/agent-server-dev bash docker/build.sh
 
 ## Dev: build for another platform, e.g. to test the x86 image on an ARM Mac
 ## (runs under emulation, so it is slow)
-# bash build.sh --platform linux/amd64
+# bash docker/build.sh --platform linux/amd64
 
 ## Publishing goes to GitHub Container Registry under the NLR-Theseus org.
 ## Log in once with a classic token that has the write:packages scope:
@@ -25,13 +25,16 @@ set -e
 ## `docker buildx create --use`. See docker/README.md.
 
 ## Release: bump patch and push (1.0.0 → 1.0.1)
-# bash build.sh --patch --push
+# bash docker/build.sh --patch --push
 
 ## Release: bump minor and push (1.0.0 → 1.1.0)
-# bash build.sh --minor --push
+# bash docker/build.sh --minor --push
 
 ## Release: specific tag override
-# AGENT_SERVER_TAG=hotfix-123 ./build.sh --push
+# AGENT_SERVER_TAG=hotfix-123 bash docker/build.sh --push
+
+# Paths below are relative to the repository root; run from anywhere.
+cd "$(dirname "$0")/.."
 
 # Registry + namespace. Names on ghcr.io must be lowercase.
 REGISTRY_NS="${AGENT_SERVER_REGISTRY:-ghcr.io/nlr-theseus}"

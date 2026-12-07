@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/sciencehands-banner-dark.png">
+  <img alt="ScienceHands: research teams of humans and agents, native to GitHub" src="assets/sciencehands-banner-light.png">
+</picture>
+
 # ScienceHands
 
 Today, many computational scientific research projects are multi-player. ScienceHands is an open, extensible platform for multiple humans collaborating with role-differentiated agents out of hosted repository management systems like GitHub. In ScienceHands, human users interact with a team of *persistent* Agent team members and a Co-Advisor Agent that helps manage the multi-human multi-agent research team. Human users can tag `@sciencehands` in a GitHub discussion post, Issues, and Pull Requests to interact with the ScienceHands agent team. ScienceHands acts on the repo as a GitHub App, a bot identity of its own, separate from every human on the team. The Co-Advisor asynchronously delegates work to other persistent agents running locally inside Docker containers running in tmux sessions on the machine of the human team lead (i.e., PI) running the application.

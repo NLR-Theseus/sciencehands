@@ -54,6 +54,12 @@ sciencehands/_active_team.json
 sciencehands/agents/config/cosolver/*.yaml
 !sciencehands/agents/config/cosolver/default.yaml
 sciencehands/agents/prompts/cosolver/identity_classes/
+# A team's prompts land beside the engine's own, under any name.
+sciencehands/agents/prompts/cosolver/*.j2
+!sciencehands/agents/prompts/cosolver/cosolver_summarizing_prompt.aa.j2
+!sciencehands/agents/prompts/cosolver/default_worker.aa.j2
+!sciencehands/agents/prompts/cosolver/system_prompt.aa.j2
+!sciencehands/agents/prompts/cosolver/system_prompt.ab.j2
 
 # Skill mounts
 sciencehands/skills/*/

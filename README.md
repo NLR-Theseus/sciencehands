@@ -24,14 +24,17 @@ provider. The full walkthrough, with what each step does, is
 git clone --recurse-submodules https://github.com/NLR-Theseus/sciencehands.git
 cd sciencehands
 uv sync --locked
-source .venv/bin/activate
 
-# LiteLLM proxy: add your provider and a master_key to config.yaml, then leave it running
+# LiteLLM proxy: add your provider and a master_key to config.yaml, then leave it running.
+# Run it outside the project's virtualenv: the litellm there lacks the proxy extras.
 uv tool install --with python-multipart "litellm[proxy]==1.81.16"
 cp litellm/example.config.yaml litellm/config.yaml
 litellm --config litellm/config.yaml
 
-# In another terminal: a GitHub App for the agents (or `github-app join` your team's)
+# In another terminal, from the repository root
+source .venv/bin/activate
+
+# A GitHub App for the agents (or `github-app join` your team's)
 sciencehands github-app create
 
 # Turn on Discussions in the repo, then set up the Team Renderer App

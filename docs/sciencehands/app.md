@@ -1146,7 +1146,7 @@ Where a value comes from, highest precedence first:
   needs no changes. Paths expand `~` and `$VAR`.
 - **An empty value means unset** at every layer, as `${VAR:-default}` treats it — a copied
   template full of `KEY=` lines does not blank out the defaults.
-- `GH_TOKEN` falls back to `GITHUB_TOKEN` (what `secrets_create.sh` writes) only when
+- `GH_TOKEN` falls back to `GITHUB_TOKEN` only when
   `GH_TOKEN` is unset everywhere. `start` then sets `GITHUB_TOKEN` to the chosen token, so a
   stale one left in the shell cannot outrank it — `load_github_token` prefers `GITHUB_TOKEN`.
 - **Host-only secrets** (`SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH`,
@@ -1181,8 +1181,8 @@ fill in neither by hand: `sciencehands init` asks once and writes both.
   `base_runner` copies it unconditionally — so a run cannot start without it. `init` writes
   the settings marked `agent` in `settings.py` (`GH_TOKEN`, `LLM_MODEL`, `LLM_API_KEY`,
   `LLM_BASE_URL`) there, because `forward_env` does not carry them into the container.
-  Everything else already in the file — AWS credentials, `TAVILY_API_KEY`, whatever
-  `secrets_create.sh` wrote — is left untouched.
+  Everything else already in the file — AWS credentials, `TAVILY_API_KEY`, or other
+  custom entries — is left untouched.
 - The wizard also offers an optional `SFAPI_KEY_PATH` for HPC credentials, suggesting
   `~/.superfacility`. The directory should contain `clientid.txt` and `priv_key.pem`;
   enable it only when the path exists. It is written to `secrets.env` and mounted

@@ -751,11 +751,6 @@ def _start(args: argparse.Namespace, daemon_args: list, env_file: Path | None) -
     def _settings_problems():
         res = settings.resolve(env_file=env_file)
         errors, warnings = settings.check(res)
-        if args.enable_otel and not res.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"):
-            errors.append(
-                "--enable-otel needs OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: the collector's "
-                "address as seen from Docker, e.g. http://<this machine's LAN IP>:4318"
-            )
         return res, errors, warnings
 
     res, errors, warnings = _settings_problems()
@@ -780,9 +775,6 @@ def _start(args: argparse.Namespace, daemon_args: list, env_file: Path | None) -
         return 2
 
     env = launch.with_venv(settings.launch_env(res, env_file=env_file))
-    if args.enable_otel:
-        for key, value in launch.OTEL_DEFAULTS.items():
-            env[key] = env.get(key) or value
     used = [str(path) for _, path in res.files if path.is_file()]
     print(
         "[sciencehands start] settings from: shell"
@@ -968,11 +960,6 @@ def _main() -> int:
         "--keep-hold",
         action="store_true",
         help="Start held if the repo is paused or stopped, instead of releasing it",
-    )
-    p_start.add_argument(
-        "--enable-otel",
-        action="store_true",
-        help="Export traces; requires OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
     )
 
     p_init = sub.add_parser(

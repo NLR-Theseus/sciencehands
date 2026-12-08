@@ -1873,10 +1873,6 @@ def run_agent_session(
             f"{container_auth_dir} -> {CONTAINER_AUTH_DIR}"
         )
     forward_env = [
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-        "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
-        "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL",
-        "OTEL_SERVICE_NAME",
         "MCP_TOOL_TIMEOUT_SECONDS",
         "GH_TOKEN",
         "GITHUB_TOKEN",
@@ -2012,52 +2008,6 @@ def run_agent_session(
 
         agent = agent_builder.create(llm=llm)
 
-        otel_exporter_otlp_traces_endpoint = os.getenv(
-            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", ""
-        )
-        otel_exporter_otlp_traces_headers = os.getenv(
-            "OTEL_EXPORTER_OTLP_TRACES_HEADERS", ""
-        )
-        otel_exporter_otlp_traces_protocol = os.getenv(
-            "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", ""
-        )
-        otel_service_name = os.getenv("OTEL_SERVICE_NAME", "")
-
-        otel_secrets = {
-            "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": otel_exporter_otlp_traces_endpoint,
-            "OTEL_EXPORTER_OTLP_TRACES_HEADERS": otel_exporter_otlp_traces_headers,
-            "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": otel_exporter_otlp_traces_protocol,
-            "OTEL_SERVICE_NAME": otel_service_name,
-        }
-
-        def _mask_headers(h: str) -> str:
-            """Redact x-api-key values in comma-separated headers.
-
-            Args:
-                h: Comma-separated header assignments.
-
-            Returns:
-                Header assignments with API key values masked.
-            """
-            if not h:
-                return ""
-            parts = []
-            for p in h.split(","):
-                if p.lower().startswith("x-api-key="):
-                    parts.append("x-api-key=***")
-                else:
-                    parts.append(p)
-            return ",".join(parts)
-
-        otel_endpoint = otel_exporter_otlp_traces_endpoint
-        otel_headers = otel_exporter_otlp_traces_headers
-
-        print("[runner] OTEL config (host):")
-        print(f"  endpoint: {otel_endpoint}")
-        print(f"  headers:  {_mask_headers(otel_headers)}")
-        print(f"  protocol: {otel_exporter_otlp_traces_protocol}")
-        print(f"  service:  {otel_service_name}")
-
         detect_stuck = stuck_detection_enabled(agent_config)
         print(f"[runner] [{agent_name}] stuck detection: "
               f"{'enabled' if detect_stuck else 'disabled'}")
@@ -2088,7 +2038,6 @@ def run_agent_session(
                     if not ghhost.is_dotcom(gh_host)
                     else {}
                 ),
-                **otel_secrets,
             },
             visualizer=visualizer,
             stuck_detection=detect_stuck,

@@ -25,13 +25,6 @@ ADVISOR_LOG = "~/.sciencehands_simulated_research_advisor.log"
 RATE_LIMIT_SETTING = "SCIENCEHANDS_TRIGGER_RATE_LIMIT"
 ADVISOR_LOG_ENV = "SCIENCEHANDS_ADVISOR_LOG"
 
-#: Filled in by --enable-otel when not already set. The endpoint has no default: it
-#: is a LAN address of the machine running the collector, different for everyone.
-OTEL_DEFAULTS = {
-    "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL": "http/protobuf",
-    "OTEL_SERVICE_NAME": "openhands",
-}
-
 
 def preflight(secrets_file: Optional[Path] = None) -> List[str]:
     """Host problems that would make the daemon fail on its first session."""

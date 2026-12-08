@@ -14,18 +14,3 @@ export LLM_BASE_URL="http://host.docker.internal:4000/"
 export SCIENCEHANDS_AGENT_SERVER_PORT=8017
 
 #export REPO=NLR-Theseus/empty-project-repo
-
-
-export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="https://langsmith.stratus.nlr.gov/api/v1/otel/v1/traces"
-
-# unset OTEL_EXPORTER_OTLP_TRACES_ENDPOINT
-# export OTEL_EXPORTER_OTLP_ENDPOINT="https://langsmith.stratus.nlr.gov/api/v1/otel"
-
-export OTEL_EXPORTER_OTLP_TRACES_HEADERS="x-api-key=${LANGSMITH_API_KEY:?Set LANGSMITH_API_KEY for OTEL export},Langsmith-Project=theseus"
-export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL='http/protobuf'
-export OTEL_SERVICE_NAME='openhands'
-# export LANGSMITH_ENDPOINT="https://langsmith.stratus.nlr.gov/api/v1"
-# export LANGSMITH_TRACING=true
-# export LANGSMITH_WORKSPACE_ID="52818fc1-284d-48c3-ab08-2592817a5072"
-# export LANGSMITH_API_KEY="$LANGSMITH_API_KEY"
-# export LANGSMITH_PROJECT="theseus"

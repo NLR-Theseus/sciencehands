@@ -1129,7 +1129,7 @@ sciencehands init          # asks for credentials + LLM endpoint, writes the use
 sciencehands doctor --repo OWNER/REPO  # checks settings, GitHub, Team Renderer App id, image, LLM, MCP servers
 sciencehands config show   # every setting, its value (secrets masked), and where it came from
 sciencehands config set KEY VALUE  # save one setting to your settings file; `config unset KEY` removes it
-sciencehands start --repo OWNER/REPO [--with-simulated-research-advisor] [--enable-otel] [daemon flags…]
+sciencehands start --repo OWNER/REPO [--with-simulated-research-advisor] [daemon flags…]
 ```
 
 Where a value comes from, highest precedence first:
@@ -1215,7 +1215,6 @@ server itself. `HUMAN_ADVISOR_GH_TOKEN` is written only into the advisor's own l
 |---|---|
 | `--with-simulated-research-advisor` | Also run the advisor daemon (own state file, `--tag alex`, log at `~/.sciencehands_simulated_research_advisor.log`), stopped when the main daemon exits. |
 | `--advisor-role-config FILE` | The advisor's config under `agents/config/simulated_research_advisor/`. Default `level1_auto_approve.yaml`. |
-| `--enable-otel` | Export traces. Requires `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` (there is no hardcoded LAN IP any more); fills in protocol `http/protobuf` and service name `openhands` when unset. `OTEL_*` values in a settings file are passed through with or without the flag. |
 | `--env-file PATH` | See the precedence table. |
 
 `sciencehands help` prints the same text as `-h`, and `sciencehands help <command>` prints
@@ -1224,8 +1223,7 @@ one command's options.
 **Behavior changes from `run_app.sh`.** Values exported in your shell now win: the script
 overwrote `LLM_MODEL`, `SCIENCEHANDS_AGENT_SERVER_IMAGE`, `SCIENCEHANDS_AGENT_SERVER_PORT`,
 `SCIENCEHANDS_TEAM_RENDER_APP_ID`, `SCIENCEHANDS_RUN_ROOT`, and
-`SCIENCEHANDS_SESSION_REGISTRY` regardless of what you had set. `--enable-otel` no longer
-requires `LANGSMITH_API_KEY`, which nothing on the host read.
+`SCIENCEHANDS_SESSION_REGISTRY` regardless of what you had set.
 
 ## Required environment variables
 

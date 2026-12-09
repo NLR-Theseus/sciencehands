@@ -2,7 +2,9 @@
 
 The Simulated Research Advisor (`simulated_research_advisor` role) is an
 experimental AI agent that acts as a human research scientist collaborating on
-a GitHub repository. It writes in first person and signs comments as `— *Alex*`.
+a GitHub repository. The prompts ask the advisor to write in the first person
+and sign as Alex. Posted issue and PR comments can also include the issue
+number and a token-usage footer.
 It runs alongside the Co-Advisor as a second daemon for benchmarking and
 controlled experiments.
 
@@ -14,8 +16,8 @@ Three configs live under
 
 | Level | Config file | Prompt (`sciencehands/agents/prompts/simulated_research_advisor/`) | Behavior |
 |---|---|---|---|
-| **1 — Auto Approve** *(default)* | `level1_auto_approve.yaml` | `auto_approve.aa.j2` | Approves proposals and merges PRs with minimal feedback; no persona. |
-| **2 — Auto Approve with Persona** | `level2_auto_approve_with_persona.yaml` | `auto_approve_with_persona.aa.j2` | Same approve-and-merge flow, written in a configurable persona voice. |
+| **1 — Auto Approve** *(default)* | `level1_auto_approve.yaml` | `auto_approve.aa.j2` | Instructed to auto-approve the initial team setup PR and check mergeability before approving and merging other PRs. No persona. |
+| **2 — Auto Approve with Persona** | `level2_auto_approve_with_persona.yaml` | `auto_approve_with_persona.aa.j2` | Uses a configurable persona and checks mergeability before approving and merging, with no special case for the initial setup PR. |
 | **3 — PR Review with Persona** | `level3_pr_review_with_persona.yaml` | `pr_review_with_persona.aa.j2` | Inspects the diff before approving, leaves substantive PR review comments, and merges only when satisfied. |
 
 For levels 2 and 3, swap the voice by changing `persona_filename` under
@@ -41,25 +43,29 @@ Available personas under `sciencehands/agents/prompts/simulated_research_advisor
 
 ### Separate daemon and triggers
 
-The advisor runs its own polling daemon (`sh_simulated_research_advisor_*` tmux
-session) with its own poller-state file at
+The advisor has its own polling process. The `sh_simulated_research_advisor_*`
+tmux session runs the agent, not the poller. The poller keeps its own state at
 `~/.sciencehands_runs/repos/OWNER__REPO/daemon-state-simulated_research_advisor.json`,
-so its watermarks and seen-event IDs stay isolated from the Co-Advisor. Per-user
-trigger rate limiting is automatically disabled when running with a simulated
-research advisor.
+so its watermarks and seen-event IDs stay isolated from the Co-Advisor. The
+advisor disables its own trigger rate limit. The paired launcher also disables
+the Co-Advisor's rate limit; starting an advisor separately does not change an
+already-running Co-Advisor.
 
 It is triggered by:
 
 - **Mention** (`--mention`): defaults to `@alex`, or automatically resolves to
   `@<username>` from `HUMAN_ADVISOR_GH_TOKEN` when set (pass `--mention @alex`
-  to override). Matches issue/PR comments and (if `enable_team_management: true`)
-  pinned Team Discussion comments.
-- **Label** (`--tag`): always `alex` by default. New issues/PRs carrying `alex`
-  and comments on labeled issues/PRs trigger the advisor.
+  to override). Matches the body of a new issue, issue/PR comments, and
+  comments in the Team Discussion.
+- **Label or Git tag** (`--tag`): The paired launcher sets `--tag alex`.
+  When starting the advisor directly, pass `--tag alex` to match that behavior;
+  otherwise it uses `SCIENCEHANDS_TAG` or `sciencehands`. New issues or PRs with
+  a matching label, and comments on those issues or PRs, can trigger the advisor.
+  A matching new Git tag can trigger it without an issue or PR.
 
-All three shipped configs set `enable_team_management: false` by default.
-Setting `enable_team_management: true` also enables `discussion_comment` and
-`team_heartbeat` triggers.
+All three shipped configs set `enable_team_management: false`. The advisor can
+still respond to mentions in an existing Team Discussion. The daemon finds it
+by title, not pin status. Enabling team management also enables heartbeats.
 
 ### GitHub identity
 
@@ -86,7 +92,7 @@ reuses a subset of the Co-Advisor's tools (without delegation):
 | Tool | What it does |
 |---|---|
 | `post_issue_PR_comment` | Post a comment on a GitHub issue or PR as the advisor |
-| `post_team_discussion_comment` | Reply on the pinned Team Discussion thread (requires `enable_team_management: true`) |
+| `post_team_discussion_comment` | Post or reply on the Team Discussion; requires access to the Discussion, not team management. |
 | `submit_team_roster_and_plan_update` | Propose updates to `team.json` and `team_plan.md` via PR |
 | `list_available_roles` | List available team roles |
 
@@ -108,13 +114,16 @@ HUMAN_ADVISOR_GH_TOKEN=ghp_your_advisor_token \
   sciencehands start --repo OWNER/REPO --with-simulated-research-advisor
 ```
 
+To run level 3 alongside the Co-Advisor, add
+`--advisor-role-config level3_pr_review_with_persona.yaml` to the same command.
+
 Add `SCIENCEHANDS_HUMAN_ADVISOR_AUTO_LABEL=1` to automatically apply the `alex`
 label to open issues and PRs so the advisor is looped in without manual
 labeling.
 
-### Standalone (or with a specific engagement level)
+### Standalone
 
-To run the advisor at level 2 or 3 (or without the Co-Advisor), launch `app.py`
+To run the advisor without the Co-Advisor, launch `app.py`
 directly with `--agent-role simulated_research_advisor`:
 
 ```bash
@@ -133,6 +142,7 @@ python sciencehands/app/app.py --repo OWNER/REPO \
 
 ### Stopping
 
-Press `Ctrl+C` in the `sciencehands start` terminal to stop both daemons, or
-use `sciencehands stop --repo OWNER/REPO` from another terminal (see
-[Run control](../app.md#run-control-pause-stop-resume)).
+To shut down both polling daemons, press `Ctrl+C` in the terminal running the
+paired `sciencehands start` command. `sciencehands stop --repo OWNER/REPO`
+requests a [hard hold on agent sessions](../app.md#run-control-pause-stop-resume);
+it does not shut down either poller.

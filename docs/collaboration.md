@@ -8,10 +8,10 @@ role-specific MCP servers backed by shared Python handlers
 
 The daemon sends periodic `team_heartbeat` triggers to the Co-Advisor so it can reconcile the team roster (`team.json`), research plan (`team_plan.md`), and pinned discussion in one batch instead of opening a PR on every event.
 
-- **Cadence:** The first heartbeat fires `time_to_first_heartbeat_minutes`
-  after daemon startup, and subsequent beats run on the fixed
-  `heartbeat_static_interval_hours` interval. Cadence state is saved under
-  `state["heartbeat"]` so it survives daemon restarts.
+- **Cadence:** With the shipped Co-Advisor profile, the first heartbeat is due
+  10 minutes after a fresh start (`time_to_first_heartbeat_minutes`), then
+  every 6 hours (`heartbeat_static_interval_hours`). A restart uses the saved
+  next heartbeat time rather than starting the 10-minute countdown again.
 - **What each beat includes:** A digest of repository changes since the last
   beat (issues, PRs, commits) plus the status of active cosolver sessions. The
   daemon also updates its cost-tracker comment on the pinned **Team Roster and
@@ -39,12 +39,15 @@ The daemon sends periodic `team_heartbeat` triggers to the Co-Advisor so it can 
 The git and pull-request tools shared across `cosolver` and `swe_agent` live in
 `thes_mcp/shared/research_tools.py` (`SHARED_TOOLS`):
 
-- `task_intake` — sets up the issue branch (`sciencehands/issue-<N>-<slug>`),
+- `task_intake` — sets up the issue branch (default: `sciencehands/issue-<N>-<slug>`;
+  callers can supply `branch_name` instead),
   creates `.sciencehands/<identity>/issue_<N>/plan.md` and `AGENTS.md` (or
   `.sciencehands/issue_<N>/` for a generic cosolver), and returns prior
   `.sciencehands/<identity>/memory.md` as `role_memory` for named identities.
 - `open_or_update_pull_request` — checks that the agent is on its issue branch
-  (never the default branch), pushes, and opens or updates a PR.
+  (never the default branch) and pushes it before creating or updating the PR.
+  Supply `title` when creating a PR; a successful push alone does not mean the
+  requested PR exists or was updated.
 
 **Disabling tools for experiments (`ablate`):** Each server accepts
 `--ablate name1,name2` (or `SCIENCEHANDS_ABLATE_TOOLS`) to skip registering
@@ -65,10 +68,10 @@ default:            # cosolver profile
 | Tool | What it does | Key inputs |
 |---|---|---|
 | `task_intake` | Sets up the issue branch, `plan.md`, and `AGENTS.md`; returns `role_memory` for named identities. | `repo`, `research_question_or_task`, `issue_url`, optional `domain_knowledge`, `branch_name` |
-| `open_or_update_pull_request` | Pushes the issue branch and opens or updates a PR against the default branch. | optional `title`, `body`, `issue_number` |
-| `graduate_memory` | Appends a distilled summary from `AGENTS.md` into `.sciencehands/<identity>/memory.md` so future issues inherit it. | `memory_summary` |
+| `open_or_update_pull_request` | Pushes the issue branch and opens or updates a PR against the default branch. | `title` (required for a new PR), optional `body`, `issue_number` |
+| `graduate_memory` | Appends the summary supplied by a named Co-solver to its local `.sciencehands/<identity>/memory.md`. Commit and merge the change so future issues can use it. For a generic Co-solver, the tool writes nothing. | `memory_summary` |
 | `post_issue_PR_comment` | Posts progress updates or questions on a GitHub issue or PR. | `issue_PR_url`, `comment`, optional `username_tag` |
-| `post_team_discussion_comment` | Replies on the pinned "Team Roster and Discussion" thread. | `body`, optional `reply_to_comment_id` |
+| `post_team_discussion_comment` | Posts a top-level Team Discussion comment, or replies to a comment when `reply_to_comment_id` is supplied. | `body`, optional `reply_to_comment_id` |
 | `message_coadvisor` | Sends an async status update or question to the Co-Advisor via the session outbox. | `message` |
 
 ### Coadvisor server
@@ -78,11 +81,12 @@ default:            # cosolver profile
 
 | Tool | What it does | Key inputs |
 |---|---|---|
-| `async_delegate_tool` | Delegates a research task to a cosolver (creates a GitHub issue first if `issue_url` is omitted). | `task_description`, optional `issue_url`, `identity`, `identity_class` |
-| `delegate_to_swe_agent` | Delegates a small, non-scientific software-engineering task to a short-lived SWE-agent. | `task_description`, optional `issue_url` |
+| `list_available_roles` | Lists AI identities already on the roster and the identity classes available for recruitment. Use it before choosing whom to delegate to. | None |
+| `async_delegate_tool` | Delegates research to a cosolver. Creates a tracking issue if `issue_url` is omitted; `repo` is required even for an existing issue. | Required: `task_description`, `repo` (`owner/repo`). Optional: `issue_url`, `assignee`, `identity`, `identity_class`. |
+| `delegate_to_swe_agent` | Delegates a small, non-scientific software task to a short-lived SWE-agent on an existing issue. Does not create an issue. | Required: `task_description`, `issue_url` (nonempty GitHub issue URL). |
 | `message_cosolver` | Sends an async follow-up message to the cosolver working on a specific issue. | `message`, `issue_url` |
 | `post_issue_PR_comment` | Posts status updates, questions, or coordination notes on a GitHub issue or PR. | `issue_PR_url`, `comment`, optional `username_tag` |
-| `post_team_discussion_comment` | Posts or replies on the pinned "Team Roster and Discussion" thread (GraphQL). | `body`, optional `reply_to_comment_id` |
+| `post_team_discussion_comment` | Posts or replies on the Team Discussion. With `heartbeat_update=true`, posts under the heartbeat parent regardless of `reply_to_comment_id`. | `body`, optional `reply_to_comment_id`, `heartbeat_update` |
 | `submit_team_roster_and_plan_update` | Validates updated `team.json` and `team_plan.md` against `base_commit` and opens a PR on an isolated branch/worktree. | `team_json`, `team_plan_md`, `change_summary`, `base_commit` |
 
 ### SWE-agent server

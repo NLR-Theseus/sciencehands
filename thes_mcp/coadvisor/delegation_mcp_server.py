@@ -188,7 +188,7 @@ async def delegate_to_swe_agent(
 
     **Input format**
     - task_description: a clear, self-contained description of the small task.
-    - issue_url (optional): a GitHub issue URL for context, if the task relates to one.
+    - issue_url (required): URL of the existing GitHub issue that tracks this task.
 
     **Returns**
     A dictionary with the success status, blocked status, and a message confirming the

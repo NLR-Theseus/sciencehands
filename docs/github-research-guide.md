@@ -43,6 +43,10 @@ The default team includes a `literature_agent` identity equipped with the [Open 
 <your topic> and open a PR with a structured Markdown summary and BibTeX citations.
 ```
 
+After delegation, look for the Literature Agent's introduction on the assigned
+Issue. The agent is instructed to wait for the assignee's reply. As the assignee,
+confirm the scope in that thread and give the go-ahead for the sweep.
+
 - Be specific about the scope, target venue/timeframe, and where you want the report saved (ODR returns a Markdown report in-memory, so ask the agent to commit it to the repo).
 - Make sure `TAVILY_API_KEY` is set in `secrets.env` if you want general web search alongside academic search (it's not needed to access, e.g., arxiv; see [Open Deep Research](tools.md#open-deep-research)).
 
@@ -55,6 +59,10 @@ The default team includes a `computational_scientist_agent` identity with access
 MNIST training script, submit a GPU Slurm job on our cluster, monitor it to
 completion, and open a PR with the script, Slurm logs, and test accuracy.
 ```
+
+The Computational Scientist Agent is also instructed to wait for the assignee's
+reply on the assigned Issue. Reply to its introduction there with the cluster
+and time limit you approve for the first GPU run.
 
 - Before launching, confirm your HPC credentials and Slurm defaults (`NERSC_ACCOUNT`, `NERSC_QOS`, `NERSC_CONSTRAINT`, or `NERSC_PARTITION` / SSH settings) are configured in `secrets.env` (see [HPC setup and auth](tools.md#setup-and-auth)).
 - Ask the agent to run a short smoke test (e.g., 1 epoch on the `debug` QOS) before submitting longer GPU jobs, and to commit metrics/plots rather than large raw checkpoints.

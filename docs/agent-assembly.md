@@ -16,36 +16,29 @@ ScienceHands splits agent setup into two repositories:
   content: role configs, specialist identity classes, prompts, skills, and
   contributed MCP servers.
 
-When an agent starts, `ScienceHandsAgent.create(...)` in
-[sciencehands/agents.py](https://github.com/NLR-Theseus/sciencehands/blob/main/sciencehands/agents.py)
-assembles it in order:
+ScienceHands supports four runtime roles: Co-Advisor, Co-solver, SWE agent,
+and simulated research advisor. The [`ScienceHandsAgent` constructor](https://github.com/NLR-Theseus/sciencehands/blob/main/sciencehands/agents.py)
+loads the selected identity configuration. The `create()` method then:
 
-1. Validate the role (`coadvisor`, `cosolver`, or `swe-agent`), execution
-   environment (`default` for Docker, `default_no_docker` locally), and active
-   YAML config.
-2. Render the base Jinja system prompt and any shared prompt includes.
-3. Inject the shared security policy (`security_policy.aa.j2`) if the profile
-   does not set one.
-4. Build the OpenHands tool list (`openhands_tools`) and MCP server configs,
-   substituting runtime placeholders (`{project_root}`, `{package_root}`,
-   `{mcp_root}`, `{ablate_args}`).
-5. Load skills from `skills_dir`.
-6. Apply any identity-class overrides (model, condenser model, prompt, skills,
-   tools, or MCP servers) and attach the summarizing condenser.
-7. For `cosolver`, register delegated sub-agents declared in
-   `cosolver_subagents`.
+1. Resolves the model, token limits, prompt filename, and prompt arguments.
+2. Builds the tools, MCP configuration, skill context, and condenser.
+3. Registers any Co-solver sub-agents and passes the assembled configuration to
+   OpenHands. OpenHands receives the prompt filename and arguments, not a
+   pre-rendered prompt.
 
-For Docker sessions, `sciencehands/agent_server_entry.py` repeats step 7 inside
-the container because OpenHands's sub-agent registry is process-local.
+For Docker sessions, `sciencehands/agent_server_entry.py` registers the
+sub-agents again inside the container because OpenHands's registry is process-local.
 
 ### Debugging unexpected agent behavior
 
 When an agent behaves differently than expected, check configuration in this
 order:
 
-1. Role and team YAML under `sciencehands/agents/config/<role>/` (for
-   `cosolver`, `_active_team.json` picks the installed team config; if missing
-   or invalid, it falls back to `default.yaml`).
+1. Role and team YAML under `sciencehands/agents/config/<role>/`. For a
+   `cosolver`, an explicit runner config takes precedence. Otherwise, check the
+   role config named in `_active_team.json`. If no applicable manifest entry is
+   found, the runner uses `default.yaml`. If the manifest names a missing or
+   invalid YAML file, it does not retry with the default.
 2. Prompt templates under `sciencehands/agents/prompts/`.
 3. Tools, MCP servers, and skills declared in the active YAML.
 4. Assembly code in `sciencehands/agents.py`, `sciencehands/mcp_config.py`, and
@@ -63,15 +56,19 @@ into the image. Instead, ScienceHands selects and mounts a team at runtime:
 1. `SCIENCEHANDS_TEAM` names a variation ID (for example `SH_DEFAULT_TEAM_1` or
    `SH_CFD_TEAM_0`).
 2. At daemon startup, `sciencehands/app/app.py` calls
-   `_maybe_auto_install_team()`, which runs `unpack_sciencehands.py` in
+   `_maybe_auto_install_team()`. If the selected variation is not already
+   installed, it attempts to run `unpack_sciencehands.py` in
    `third_party/sciencehands-awesome-contrib` to copy the selected team's
    configs, prompts, skills, and MCP servers into the local checkout
    (`sciencehands/` and `thes_mcp/`).
-3. The installer writes two untracked metadata files into `sciencehands/`:
+3. The installer writes two untracked control files at the root of `sciencehands/`:
    - `_active_team.json`: records the active team, variation, role config
      filename, and installed identities.
    - `.sciencehands-awesome-contrib.json`: tracks overlay-owned files so
      switching teams or running `--restore` removes only generated files.
+
+   The installer also writes `skills/OVERLAY_MANIFEST.json`, which records the
+   selected variation, installed identities, and hashes of installed files.
 4. The runner bind-mounts the local `sciencehands/` directory read-only into
    the container at `/workspace/sciencehands_overlay`, and `thes_mcp/` at
    `/workspace/sciencehands_mcp_overlay`.
@@ -79,11 +76,10 @@ into the image. Instead, ScienceHands selects and mounts a team at runtime:
    rewrites paths embedded in prompts, skills, and MCP commands to point at the
    container mounts.
 
-Standalone `base_runner.py` launches do not install overlays; the daemon must
-have installed the team first. `_developer_overlay_resources()` checks that the
-runner points at a real checkout (not a session directory under
-`~/.sciencehands_runs`) and treats a requested team that cannot be installed or
-mounted as a configuration error.
+Standalone `base_runner.py` launches do not install overlays. If team
+installation is skipped or fails, startup can continue with existing files or
+generic image resources. Check the daemon's startup log and
+`sciencehands/_active_team.json` to see which variation is installed.
 
 ### Path roots
 
@@ -111,6 +107,9 @@ entrypoint prefers `/workspace/sciencehands_overlay` when mounted.
    identity class and `SCIENCEHANDS_TEAM` does not disambiguate it, lookup
    fails instead of guessing.
 
+The fallback reads the source identity YAML. It does not install prompts or
+skills, or apply the selected variation's overrides.
+
 ### Overlay troubleshooting
 
 - **Never read `/workspace/sciencehands_overlay` on the host** — it only exists
@@ -123,7 +122,7 @@ entrypoint prefers `/workspace/sciencehands_overlay` when mounted.
   `third_party/sciencehands-awesome-contrib/agent_teams/<team>/configs/`.
 - **Host paths showing up inside Docker prompts or skills:** check for a
   missing `host_root` → `package_root` rewrite.
-- **Regression tests:** `tests/test_unpack_sciencehands.py`,
+- **Regression tests:** `third_party/sciencehands-awesome-contrib/tests/test_unpack_sciencehands.py`,
   `tests/app/test_team_overlay_resolution.py`, and
   `tests/app/test_developer_overlay.py`.
 
@@ -132,9 +131,9 @@ entrypoint prefers `/workspace/sciencehands_overlay` when mounted.
 Each agent turn is built from:
 
 1. The rendered system prompt, shared includes, and security policy.
-2. Trigger metadata (kind, repo, issue/PR/discussion number, author, URL, body)
-   plus the current GitHub issue or PR thread when applicable, assembled by
-   `build_GitHub_trigger_prompt` in `sciencehands/app/base_runner.py`.
+2. Trigger metadata (kind, repo, issue/PR/discussion number, author, URL, body).
+   For issues and PRs, the runner includes the issue or PR metadata and body
+   alongside the triggering message. It does not include the full comment thread.
 3. Prior conversation history, kept within budget by the OpenHands summarizing
    condenser (`sciencehands/agents.py`).
 4. Tool outputs from the terminal, file editor, and MCP servers.
@@ -150,9 +149,11 @@ not allow the action.
 ### Container and GitHub access
 
 - **Can access:** the cloned target repo under `/workspace/project`, mounted
-  prompts/skills/MCP scripts, its own session inbox/outbox/status/conversation
-  files, and GitHub resources allowed by the agent GitHub App's installation
+  prompts/skills/MCP scripts, and GitHub resources allowed by the agent GitHub App's installation
   token (`GH_TOKEN` / `GITHUB_TOKEN`).
+- **Session files:** The host runner owns the session inbox, outbox, and status
+  file. It copies actions from the container's separate outbox to the host.
+  Conversation storage is mounted when persistence is enabled.
 - **Cannot assume access to:** unmounted host paths, other repositories not
   granted to the App, or direct pushes to a protected default branch.
 
@@ -160,14 +161,14 @@ not allow the action.
 
 - **PR-gated workflow:** agents work on `sciencehands/issue-<N>-<slug>` branches
   and open pull requests via `task_intake` and `open_or_update_pull_request`,
-  which refuse to push directly to the default branch. Only the dedicated Team
-  Renderer GitHub App bypasses branch protection (for generated `TEAM.md` /
-  `team.json` / `team_plan.md` commits). See
+  which refuse to push directly to the default branch. Setup can add the Team
+  Renderer App to applicable ruleset bypass lists for generated roster commits.
+  It preserves any existing bypass actors. See
   [Bring your own GitHub App](github-app.md#the-team-renderer-app).
-- **Keep the agent App non-admin:** admin-only operations (setting renderer
-  secrets, configuring ruleset bypasses) use
-  `SCIENCEHANDS_TEAM_RENDER_PROVISION_TOKEN` on the host, which is never
-  mounted into agent containers.
+- **Keep the agent App non-admin:** For ruleset setup, the daemon prefers the
+  host provisioning token (`SCIENCEHANDS_TEAM_RENDER_PROVISION_TOKEN`) and can
+  fall back to its App token. Keep the provisioning token out of `secrets.env`:
+  the runner mounts a copy of that file in agent containers.
 - **Not an OS sandbox:** `security_policy.aa.j2` and the research-tool branch
   checks are guardrails, not hard isolation. The container terminal can run any
   `git` or `gh` command permitted by the mounted token, so treat mounted

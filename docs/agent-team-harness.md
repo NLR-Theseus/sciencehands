@@ -55,12 +55,13 @@ submodule. For how overlays are mounted and resolved inside containers, see
 
 ### Changing the selected team
 
-`sciencehands init` installs the default team, `SH_DEFAULT_TEAM_1`. Other teams
+In a ScienceHands source checkout, `sciencehands init` installs the configured
+team (default: `SH_DEFAULT_TEAM_1`). Other teams
 come from the
 [sciencehands-awesome-contrib](https://github.com/NLR-Theseus/sciencehands-awesome-contrib)
 submodule, for example `SH_CFD_TEAM_0` for computational fluid dynamics. To use
 one, set it in `~/.config/sciencehands/.env` and restart `sciencehands start`;
-the daemon materializes it at startup:
+the daemon attempts installation if the selected variation is not already installed:
 
 ```bash
 SCIENCEHANDS_TEAM='SH_CFD_TEAM_0'
@@ -77,19 +78,19 @@ The built-in `cosolver` agent profile provides the standard coding agent setup: 
 prompt, OpenHands tools, shared MCP tools, communication tools, and a
 delegation mechanism. 
 
-A team role config extends that profile with registered
-sub-agents and team-level settings.
+The runner uses one Co-solver role YAML as its base: the selected team's role
+config, or the built-in config when no team role config is selected. It does
+not merge the two files.
 
 An identity class is a recruitable scientific capability (for example
 `literature_agent`) for a coding agent. A YAML file can override or extend the base profile with
 a specialist prompt, skill directory, model, condenser model, OpenHands tools,
-or MCP servers. The effective agent is the result of merging the harness
-profile, the selected team role config, and the identity-class overlay.
+or MCP servers. The team manifest selects which identity classes can be recruited.
 
 The important distinction is:
 
-- An agent **team config** describes the team workflow and the identities it can
-  recruit (e.g., `sciencehands/agents/config/cosolver/default_team.yaml`).
+- A **team role config** defines the worker profile and its nested sub-agents
+  (e.g., `sciencehands/agents/config/cosolver/default_team.yaml`), not the roster.
 - An agent **identity class** describes the configuration and scientific guidance for
   one kind of specialist (e.g., `sciencehands/agents/config/cosolver/literature_agent.yaml`).
 - A **variation** selects an identity subset and optional overrides for a team. (e.g., `SH_DEFAULT_TEAM_1`).
@@ -114,15 +115,17 @@ The important distinction is:
 
     The installer does not replace the built-in `default.yaml`. For example, the
     CFD role config is installed as `sciencehands/agents/config/cosolver/cfd.yaml`.
-    When you change a manifest or overlay content, restart the relevant session so
-    the runner picks up the updated team. Use `--restore` to remove generated
+    If you edit the manifest or source files for the same variation, reinstall
+    it before restarting the affected session. A restart alone does not recopy
+    those files. Use `--restore` to remove generated
     overlay files without touching built-in files.
 
 
 ## Configuring individual agents: YAML
 
-These edits should typically be done in `third_party/sciencehands-awesome-contrib` by creating a new team variation for a contributed team. 
-However, you might want to tweak the agent or condenser's configuration, prompts, skills, and MCP server settings to suit your team's workflow on-the-fly.
+Use a variation to select which identities to install. Its per-identity
+overrides support `skills_dir` and `prompt`. To change a model, condenser,
+tool list, or MCP server, edit the role or identity YAML instead.
 
 ### Configuration changes users can make
 
@@ -132,7 +135,7 @@ YAML is the right place to:
 - Choose prompt files and shared prompt includes.
 - Select or replace packaged skill roots.
 - Enable, remove, or configure supported OpenHands tools.
-- Select MCP servers, timeouts, command arguments, and exposed tool names.
+- Select MCP servers, timeouts, and command arguments.
 - Tune coadvisor capacity and heartbeat cadence.
 - Define cosolver sub-agents and their per-agent overrides.
 
@@ -160,15 +163,15 @@ ScienceHands agent YAML files live under
 
 Team overlays add named role configs beside these built-in files. For example,
 the CFD overlay installs `cosolver/cfd.yaml`; it does not overwrite
-`cosolver/default.yaml`. The selected execution environment is normally
-`default` for Docker and `default_no_docker` for local execution.
+`cosolver/default.yaml`. `--execution-environment` selects a section of the role
+YAML. The standard runner uses Docker; selecting `default_no_docker` does not
+switch it to local execution.
 
 ### Role identity
 
-The top-level `role` identifies the runtime role loaded by the daemon. It must
-match the directory and the role requested by the runner. Users normally do
-not change this field when tuning a profile; to create a different runtime
-role, add the corresponding Python routing and lifecycle behavior as well.
+The requested role selects the config directory. Keep the YAML `role` consistent
+with it; changing that field does not change the runner's role. To create a
+different runtime role, add the corresponding Python routing and lifecycle behavior.
 
 ### Shared YAML anchors
 
@@ -201,19 +204,20 @@ shared: &shared
 All three fields are optional. When omitted, the working model inherits
 `LLM_MODEL`; the condenser inherits the effective working model, and
 `condenser_prompt` defaults to the OpenHands SDK's built-in summarizing prompt.
-Identity class YAML and delegated sub-agent entries may override any of these
-fields. A sub-agent entry takes precedence over its identity class, which takes
-precedence over the execution profile, which finally inherits the runner
-environment.
+A named identity can override the top-level agent's model and condenser
+settings. For a delegated sub-agent that needs a specific condenser model or
+prompt, set `condenser_model` or `condenser_prompt` on the child entry. Do not
+rely on it inheriting the parent's condenser settings.
 
 Use non-empty strings without surrounding whitespace. Omit a field to inherit;
 do not set it to YAML `null`.
 
 ### Completion-token caps
 
-`max_output_tokens` caps the **working agent's** completion length and is
-inherited by the condenser. `condenser_max_output_tokens` applies to the
-**condenser only** and overrides that inheritance:
+`max_output_tokens` limits each completion by the working agent. The condenser
+keeps that limit when it uses the same model, unless you override it with
+`condenser_max_output_tokens`. If it uses a different model, set
+`condenser_max_output_tokens` explicitly to guarantee a limit:
 
 ```yaml
 shared: &shared
@@ -221,11 +225,9 @@ shared: &shared
   condenser_max_output_tokens: 8000
 ```
 
-Both are optional positive integers, follow the same precedence as `model`, and
-may be set on identity classes and sub-agent entries. Omit either to let the SDK
-derive it from LiteLLM model info — note that derivation produces no cap for a
-proxy alias LiteLLM has no model info for, so set the value explicitly when
-running against a custom gateway model.
+Both settings are optional positive integers and may be set on identity classes
+and sub-agent entries. For a custom proxy alias with no LiteLLM model info, set
+the desired limits explicitly.
 
 ### Stuck detection
 
@@ -257,9 +259,9 @@ system_prompt:
     version_control_filename: version_control.aa.j2
 ```
 
-`filename` is resolved under the role's prompt directory. String values in
-`kwargs` are resolved against shared prompt resources when the prompt builder
-constructs the agent. A `*_filename` key has no effect unless the selected
+`filename` is resolved under the role's prompt directory. Most string values in
+`kwargs` refer to shared prompt files. `persona_filename` is an exception: it
+refers to a file in `agents/prompts/<role>/personas/`. A `*_filename` key has no effect unless the selected
 Jinja prompt actually includes it, usually with a guarded include.
 
 The runner also injects `security_policy_filename` when it is not configured.
@@ -269,11 +271,15 @@ runtime context source requires changes to prompt assembly code, not YAML alone.
 
 ### `skills_dir`
 
-`skills_dir` selects the skill root relative to the ScienceHands package. It may
-be a string or a list of paths. If an identity class supplies this field, it
-replaces the execution profile's value rather than appending to it. An empty
-list intentionally gives that identity no skills. If no path is configured,
-the loader falls back to `skills/<role>`.
+`skills_dir` paths are relative to the ScienceHands package. The accepted form
+depends on where you set it:
+
+- **Execution profile:** Use a nonempty list for custom skill roots. An empty
+  list or a single string falls back to `skills/<role>`.
+- **Identity class:** A string or list replaces the profile's roots; `[]`
+  disables skills for that identity.
+- **Nested sub-agent:** Use one path, or omit it for no skills. The child does
+  not inherit its parent's skills.
 
 Users can point a role or identity at an existing packaged skill root. To add a
 new skill, place a `SKILL.md` tree in `sciencehands-awesome-contrib` and declare
@@ -298,9 +304,8 @@ registration and is not accomplished by YAML alone.
 
 ### `mcpServers`
 
-`mcpServers` maps a logical server name to its launch configuration. A server
-entry normally contains `command`, `args`, and `timeout`; it may also contain a
-`tools` mapping that renames or exposes selected handlers:
+`mcpServers` configures how to launch each server. A server entry normally
+contains `command`, `args`, and `timeout`:
 
 ```yaml
 mcpServers:
@@ -322,14 +327,15 @@ Unknown placeholders are intentionally preserved for later layers. Quote values
 that can contain spaces or shell metacharacters.
 
 Top-level profiles receive the servers declared by their selected execution
-environment. Delegated sub-agents do not inherit the role-level MCP mapping;
-each sub-agent entry must declare its own `mcpServers`, including `{}` when it
-needs none. Identity-class `mcpServers` entries are merged into the effective
+environment. Delegated sub-agents do not inherit the role-level MCP mapping.
+Omit `mcpServers` or use `{}` for a child with no MCP servers; otherwise,
+supply a mapping of the servers it needs. Identity-class `mcpServers` entries are merged into the effective
 agent configuration.
 
-Users can select existing servers, change timeouts, and adjust tool mappings.
-Adding a new handler requires a tool module, handler registration, and the YAML
-mapping. Adding a standalone contributed server also requires declaring it under
+The server registers the tools it exposes. To add a handler, register it with
+the server; a YAML rename mapping is not needed. For servers that support
+`--ablate`, the role YAML can disable individual tools.
+Adding a standalone contributed server also requires declaring it under
 `mcp_servers` in the team manifest so it is materialized into `thes_mcp/`.
 
 ### Role-level runtime controls
@@ -366,10 +372,9 @@ cosolver_subagents:
     mcpServers: {}
 ```
 
-Each such entry needs a unique `name`, a useful `description`, and an `mcpServers`
-mapping. Sub-agents do not inherit role-level MCP servers. `model`,
-`condenser_model`, `system_prompt`, and `skills_dir` are optional and inherit or
-remain empty according to the registered sub-agent behavior.
+Each child entry requires a unique `name` and a `system_prompt` key.
+`description`, `model`, `condenser_model`, `skills_dir`, and `mcpServers` are
+optional. If `mcpServers` is omitted or empty, the child has no MCP servers.
 
 For contributed teams, prefer declaring team specialists in the team role
 config under `sciencehands-awesome-contrib/agent_teams/<team>/configs/` rather

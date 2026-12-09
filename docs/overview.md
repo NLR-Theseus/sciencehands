@@ -17,7 +17,7 @@ At a high level, `sciencehands start` launches a repository-scoped daemon (`app/
 
 | Module | What it does |
 | --- | --- |
-| `app.app` | Main poll loop: watches GitHub issues, PRs, comments, and the pinned Team Discussion, fires heartbeats, routes triggers, and dispatches outbox actions |
+| `app.app` | Main poll loop: watches GitHub issues, PRs, comments, and the Team Discussion, fires heartbeats, routes triggers, and dispatches outbox actions |
 | `app.gh_app_auth`, `sciencehands.github`, `sciencehands.github_host` | Mints and rotates hourly GitHub App installation tokens into a mounted auth directory; handles `github.com` and GitHub Enterprise Server routing |
 | `app.trigger_access`, `app.trigger_rate_limit` | Enforces `SCIENCEHANDS_TRIGGER_MIN_ASSOCIATION` and per-user trigger rate limits |
 | `app.session_manager`, `app.control` | Tracks per-repo/per-issue sessions (`sessions.json`), manages `tmux`/Docker lifecycles, handles `pause`/`stop`/`resume` holds, and spools triggers while held |
@@ -50,7 +50,7 @@ sciencehands viewer --archive-root <results-dir>/<benchmark> --port 8765
 Open `http://127.0.0.1:8765` (you can also pass a benchmark directory with
 `--run-root`; task archives are detected by their `result.json` files).
 
-- The index lists every session with its role, repo, model, trigger count, and
+- The index lists every session (skipping directories without a persisted conversation) with its role, repo, model, trigger count, and
   cost, refreshing every 3 seconds without losing scroll position or expanded
   entries.
 - Each session page shows the system prompt, redacted config (`meta.json`),
@@ -59,7 +59,7 @@ Open `http://127.0.0.1:8765` (you can also pass a benchmark directory with
   to compare two prompts.
 - JSON endpoints are available at `/api/sessions` and
   `/api/session/<session_id>`.
-- The server binds to loopback only and scrubs credentials, but prompts still
+- The server binds to loopback only and scrubs credentials (certain sensitive values may still remain in prompts), and prompts still
   contain private repository content — do not expose it.
 
 ## Running docs locally

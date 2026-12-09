@@ -5,10 +5,7 @@ one:
 
 - **Your team already has one:** [join it](#join-your-teams-app) with its settings and a
   private key of your own. No App to create, no special GitHub role.
-- **Nobody does yet:** [create one](#create-the-app-with-one-command), under your
-  organization or your personal account. It takes a few minutes, and needs an account that
-  can create Apps on that owner (an organization owner, or yourself) and install it on the
-  repositories ScienceHands will work on.
+- **Nobody does yet:** [create one](#create-the-app-with-one-command), create the App under the account that owns the repositories ScienceHands will work on. For organization repositories, use --org YOUR_ORG; for your own repositories, use your personal account.
 
 An App is required. A personal access token is not supported: the agents would act as that
 person, under their name, and could not be told apart from them.

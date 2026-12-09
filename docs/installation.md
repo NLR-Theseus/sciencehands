@@ -10,7 +10,7 @@ a GitHub App.
 - **tmux**. Each agent session runs in its own tmux session.
   See [Installing tmux](https://github.com/tmux/tmux/wiki/installing).
 - **GitHub CLI** (`gh`), logged in with `gh auth login`.
-  See the [installation guide](https://cli.github.com/manual/installation).
+  See the [installation guide](https://github.com/cli/cli#installation).
 - **uv**. See the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/).
 - **An LLM provider** that LiteLLM can reach, such as OpenAI, Anthropic or AWS Bedrock,
   and its API key.

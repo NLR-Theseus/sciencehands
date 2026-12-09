@@ -37,22 +37,18 @@ Team overlay installation and mounting are covered in
 
 ### Roles and routing model
 
-Two deployment layouts are supported:
-
-- **Full `coadvisor` + `cosolver` + `swe-agent` split (default):**
   - `coadvisor`: one repo-scoped session handling all incoming GitHub triggers
     and team heartbeats.
   - `cosolver`: one persistent session per delegated issue
     (`sh_cosolver_<repo>__issue<N>`), capped per repo by `max_cosolvers`.
-    Re-delegating to an issue that already has a cosolver queues follow-up work
-    in its inbox without restarting it.
+    If the issue's Co-solver is still running, re-delegation sends the follow-up
+    to its inbox without restarting it. A saved session record alone does not
+    mean the worker is running.
   - `swe-agent`: short-lived, one-shot session (`sh_swe_<repo>__<ts>`) for
     small non-scientific engineering tasks, delegated via
     `delegate_to_swe_agent` and capped by `max_swe_agents`. It uses the
     `swe_agent` MCP server ([`thes_mcp/swe_agent/mcp_server.py`](https://github.com/NLR-Theseus/sciencehands/blob/main/thes_mcp/swe_agent/mcp_server.py)) for branch/PR
     plumbing and is intentionally omitted from the team roster.
-- **Single `cosolver` mode:** `--agent-role cosolver` runs one top-level
-  cosolver directly without a coadvisor, using synchronous sub-agent delegation.
 
 ## Session lifecycle and control plane
 
@@ -68,7 +64,7 @@ Session workspaces, registries, and poller state default to
       sessions.json
       daemon-state.json
       daemon-state-simulated_research_advisor.json
-  sh_coadvisor_OWNER__REPO/
+  sh_coadvisor_OWNER__REPO_0/
     initial_trigger.json
     status.json
     usage.json
@@ -102,15 +98,17 @@ polled by both the daemon (~1s slices) and runners (~5s inbox pass):
 {"repo": "o/r", "mode": "paused", "issues": {"12": "running"}, "stopped_sessions": []}
 ```
 
-- **While held (`paused` or `stopped`):** the daemon keeps polling GitHub so
-  nothing is missed. Triggers for existing sessions wait in their inboxes;
-  triggers that would start a new session are saved to a per-repo pending spool
-  (`<owner>__<repo>.pending.json`, tagged by daemon role) and replayed on
-  resume. Heartbeats are skipped while held, and outbox actions wait in place
+- **While held (`paused` or `stopped`):** the daemon keeps polling GitHub.
+  It saves admitted triggers in the repo's `<owner>__<repo>.pending.json`
+  before dispatch, including triggers for existing sessions. Work not yet
+  delivered can be replayed after resume; work already delivered waits in the
+  session inbox. Heartbeats are skipped while held, and outbox actions wait in place
   (permanent failures move to `outbox/errors/`).
 - **Soft vs. hard holds:** `pause` is enacted by each runner calling
   `conversation.pause()` between steps while keeping containers alive (paused
-  sessions still count toward concurrency caps). `stop` is enacted by
+  sessions still count toward concurrency caps). A runner reports `pausing`
+  while the SDK pause is in progress. Wait for `paused` before assuming the
+  current step has finished. `stop` is enacted by
   [`SessionManager`](https://github.com/NLR-Theseus/sciencehands/blob/main/sciencehands/app/session_manager.py) reaping containers and `tmux` sessions.
 - **Locking and safety:** A per-session runner lock ([`sciencehands/app/runner_lock.py`](https://github.com/NLR-Theseus/sciencehands/blob/main/sciencehands/app/runner_lock.py)) prevents duplicate runners,
   and short repo lifecycle locks serialize control transitions, trigger
@@ -135,19 +133,22 @@ sessions on boot:
 
 **Reset teardown and leaked-container cleanup ([`reset-repo`](https://github.com/NLR-Theseus/sciencehands/blob/main/sciencehands/app/reset_repo.py)):**
 
-- `reset-repo` tears down containers **before** killing `tmux` sessions
+- Before taking a hold, `reset-repo` checks whether the default branch allows
+  force-pushes. If it cannot confirm permission, it opens a draft reset PR and
+  returns without teardown, destructive cleanup, or scaffold installation.
+- On the destructive path, a reset hold takes precedence over operator requests.
+  The command tears down containers **before** killing `tmux` sessions
   (killing `tmux` first can leak detached containers), then asks Docker
   directly for any running `agent-server-*` containers whose bind-mounted
   `<run_root>/<session_id>/agent_conversations` path matches this exact repo
   (anchored on session-id grammar so `o/r` never matches `o/r_staging`).
-- During the reset, the repo is held at `stopped` so a polling daemon cannot
-  react to reset churn. On exit (`finally`), the prior control state is
-  restored, killed sessions are dropped from resume eligibility, and pre-reset
-  spooled triggers are discarded while keeping triggers created by the reset
-  (such as the new setup PR).
-- If teardown fails or resource state is unknown, `reset-repo` aborts before
-  mutating GitHub and leaves a `reset: failed` safety hold that ordinary
-  `start`/`resume` cannot clear; resolve the error and retry `reset-repo`.
+- After teardown, the command discards pre-reset queued work. On success it
+  drops killed sessions from resume eligibility and clears only the reset hold.
+  The latest requested operator mode takes effect; no old snapshot is restored.
+- If teardown fails or resource state is unknown, the command aborts before
+  mutating GitHub. If a later step raises an error, completed GitHub changes
+  are not rolled back. In either case it leaves a `reset: failed` hold that
+  ordinary `start`/`resume` cannot clear. Resolve the error and retry `reset-repo`.
 
 ### Execution health and recovery notices
 
@@ -174,13 +175,13 @@ sessions on boot:
    fetches live issue/PR thread context when applicable, builds the prompt, and
    starts the conversation in a background thread (`_ConversationRunner`).
 2. **Main loop:** Each long-lived runner continuously:
-   - Moves `/workspace/outbox/*.json` from the container into the host session
+   - Moves `/workspace/outbox/action_*.json` from the container into the host session
      `outbox/` directory.
    - Reads new `inbox/trigger_*.json` files in arrival order, refreshes thread
      context, and injects them via `conversation.send_message()`. The
-     `coadvisor` waits for its active turn to finish before injecting the next
+     `coadvisor` and `simulated_research_advisor` wait for their active turn to finish before injecting the next
      message; `cosolver` sessions accept mid-turn injection; `swe-agent`
-     sessions are one-shot and do not watch an inbox.
+     sessions are one-shot and do not watch an inbox (cannot be steered).
    - Periodically writes cumulative token usage to `usage.json` and updates
      `status.json` (`starting`, `running`, `idle`, `stopped`).
 
@@ -194,8 +195,12 @@ Tools in [`sciencehands/tools/communication.py`](https://github.com/NLR-Theseus/
 |---|---|---|
 | `launch_cosolver` | Coadvisor `async_delegate_tool` | Routes a `cosolver_task` trigger to start or reuse the issue's cosolver |
 | `launch_swe_agent` | Coadvisor `delegate_to_swe_agent` | Starts a fresh ephemeral `swe-agent` session (subject to `max_swe_agents`) |
-| `message_coadvisor` | Cosolver `message_coadvisor` | Delivers a follow-up trigger to the repo's coadvisor |
+| `message_coadvisor` | Cosolver `message_coadvisor`, or the runner reporting an execution error | Delivers a follow-up trigger to the repo's coadvisor |
 | `message_cosolver` | Coadvisor `message_cosolver` | Delivers a follow-up trigger to the target issue's cosolver |
+
+The daemon also handles two session-management actions: `update_status` updates
+the session's recorded status; `close_session` stops the session and clears its
+resume record.
 
 ## Runtime limits, auth, and cost accounting
 
@@ -207,8 +212,9 @@ token or event usage first crosses 50%, 75%, or 95% of the summarizing
 condenser's configured limits, ScienceHands appends one transient
 `<runtime_status>` message (not persisted in history or condenser inputs, so
 prompt caching stays intact) reporting UTC time, token/event headroom,
-remaining run iterations (SDK default 500 per run), and approximate time until
-`SCIENCEHANDS_RUN_TIMEOUT_SECONDS` (default `9000`s, or `inf` for unlimited).
+remaining iterations under this conversation's limit, and how long the host
+will wait for the run (`SCIENCEHANDS_RUN_TIMEOUT_SECONDS`, default 9,000 seconds;
+`inf` means unlimited). This is not a deadline for the agent server to stop executing.
 Thresholds fire once per compaction cycle and rearm after compaction.
 
 **Numeric settings validation:** Numeric settings are validated centrally in
@@ -235,7 +241,7 @@ negative infinity, and malformed strings are rejected):
 private key (.pem) ──sign──▶ JWT (≤10 min) ──▶ installation token "ghs_…" (1 hour)
 ```
 
-`app.py::setup_github_auth` creates an `InstallationTokenManager`
+When configured with the App's private key, `app.py::setup_github_auth` creates an `InstallationTokenManager`
 ([`sciencehands/app/gh_app_auth.py`](https://github.com/NLR-Theseus/sciencehands/blob/main/sciencehands/app/gh_app_auth.py)), and the poll loop re-mints tokens ~10 min
 before expiry. Each token is written atomically to `$SCIENCEHANDS_AUTH_DIR/gh_token`
 (`0600` for host processes) and `$SCIENCEHANDS_AUTH_DIR/container/gh_token`
@@ -246,9 +252,15 @@ read rotations without exposing tokens to other host users.
 Two details matter:
 - **Mount the directory, not the file:** atomic rename swaps the inode, which a
   file bind-mount would pin to the expired first token.
-- **File wins over env:** MCP tools ([`load_github_token()`](https://github.com/NLR-Theseus/sciencehands/blob/main/sciencehands/github.py)), the `git`
-  credential helper, the `gh` wrapper, and `.bashrc` all re-read the token file
-  at point of use instead of relying on stale container-start env vars.
+- **Rotation updates the file, not a running process's environment.** The `git`
+  credential helper and `gh` wrapper read the file on each invocation.
+  [`load_github_token()`](https://github.com/NLR-Theseus/sciencehands/blob/main/sciencehands/github.py)
+  prefers a fresh token file before falling back to environment values.
+  A process that uses only its inherited `GH_TOKEN` or `GITHUB_TOKEN` can
+  keep using the old value after it expires.
+
+If the daemon is started directly with a pre-minted installation token in
+`GH_TOKEN` instead of App credentials, it does not rotate that token.
 
 **Team Renderer workflow wiring:**
 

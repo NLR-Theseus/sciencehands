@@ -28,7 +28,10 @@ for standalone setup and submodule virtualenv notes.
 
 | Tool | What it does | Key inputs |
 |---|---|---|
-| `odr_conduct_deep_research` | Runs a multi-source research sweep and returns a Markdown report with citations (does not write files to disk). | `query` (required), optional `num_sections`, `max_iterations`, `max_researcher_iterations`, `max_concurrent_research_units`, `max_academic_search_results`, `max_results_per_source` |
+| `odr_conduct_deep_research` | Runs a multi-source research sweep and returns a Markdown report with citations (does not write files to disk). | `query` (required), optional `num_sections`, `max_researcher_iterations`, `max_react_tool_calls`, `max_concurrent_research_units`, `max_academic_search_results`, `max_results_per_source` |
+
+Use `max_researcher_iterations` to limit the supervisor's research rounds.
+Use `max_react_tool_calls` to limit each researcher's rounds of tool calls before it summarizes its findings.
 
 ## HPC MCP server
 
@@ -91,6 +94,12 @@ NERSC_PARTITION=<partition>
 # NERSC_QOS=
 ```
 
+`SSH_KEY_PATH` is read inside the agent container. The runner copies the host's
+`/work/ssh` directory to the same path in the container if it exists. For the
+example above, place the cluster key at `/work/ssh/id_rsa` on the host. If you
+choose a path outside `/work/ssh`, make the key available at that path inside
+the container yourself; setting the variable alone does not copy the file.
+
 ### Available tools
 
 | Tool | What it does | Typical inputs |
@@ -98,6 +107,8 @@ NERSC_PARTITION=<partition>
 | `hpc_user_info` | Resolves user info, `$SCRATCH`, and Slurm defaults. | none, or account/site query |
 | `hpc_module_avail` | Queries available environment modules. | module keyword or partial name |
 | `hpc_write_file` | Writes a file to the remote HPC filesystem. | remote target path and file contents |
+| `hpc_upload_file` | Copies an existing file from the agent container to the cluster. | `local_path` (source), `remote_path` (destination) |
+| `hpc_download_file` | Copies a cluster file into the agent container. | `remote_path` (source), `local_path` (destination); set `binary=true` for binary files |
 | `slurm_submit` | Submits a Slurm job script. | path to remote job script |
 | `slurm_status` | Checks the status of a submitted Slurm job. | job ID |
 | `slurm_command` | Runs a short remote shell command (`squeue`, `sacct`, `tail`, etc.). | shell command string |

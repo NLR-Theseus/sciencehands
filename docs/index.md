@@ -1,6 +1,6 @@
 # Overview
 
-Open-source, self-hosted, co-work platform for science. Collaborate on your research with a custom team of agents and other humans out of a GitHub repository. Tag @sciencehands in a GitHub discussion, issue, or pull request to steer the agent team.
+Open-source, self-hosted, co-work platform for science. Collaborate on your research with a custom team of agents and other humans out of a GitHub repository. Tag @sciencehands in a GitHub issue, pull request, or Team Discussion comment to steer the agent team.
 
 A co-work platform for scientific research raises the questions:
 
@@ -11,9 +11,9 @@ A co-work platform for scientific research raises the questions:
 
 ### How it works
 
-In ScienceHands, a human team-member is accountable for every task. Every repo's agent team starts with a Co-Advisor orchestrator agent to assist with team management. The Co-Advisor can dynamically recruit other agents to the team roster (visualized in a pinned GitHub Discussion) and assign them specific roles. It also helps maintain a team plan. A heartbeat timer triggers it to periodically review changes to the repository and proactively update the team roster and plan.
+Every repo's agent team starts with a Co-Advisor orchestrator agent to assist with team management. The Co-Advisor is instructed to dynamically recruit other agents to the team roster (visualized in a GitHub Team Discussion) and assign them specific roles. It also helps maintain a team plan, and is responsible for assigning a human owner for every task. A heartbeat timer triggers it to periodically review changes to the repository and proactively submit a pull request updating the team roster and plan.
 
-The agent team primarily consists of the Co-Advisor and role-based agents (e.g., a `MaterialsDiscoveryLiteratureAgent`) called *Co-solvers* that work out of GitHub issues. Their identities persist across completed issues, accumulating [role-specific memory](agent-team-harness.md#in-repo-memory-system) as the project evolves. These agents can be delegated research tasks; thus, tasks in the team plan corresponds to a GitHub Issue. Humans can also open a new GitHub Issues at any time to "chat" with ScienceHands about the current state of the project. 
+The agent team primarily consists of the Co-Advisor and role-based agents (e.g., a `literature_agent`) called *Co-solvers* that work out of GitHub issues. Their identities persist across completed issues, accumulating [role-specific memory](agent-team-harness.md#in-repo-memory-system) as the project evolves. These agents can be delegated research tasks; thus, tasks in the team plan corresponds to a GitHub Issue. Humans can also open a new GitHub Issues at any time to "chat" with ScienceHands about the current state of the project. 
 
 ### Where it runs
 

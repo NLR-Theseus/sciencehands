@@ -63,6 +63,19 @@ _COMPRESSION_PROGRESS: WeakKeyDictionary[LocalConversation, _CompressionProgress
 _RUN_BUDGET: ContextVar[_RunBudget | None] = ContextVar("runtime_run_budget", default=None)
 _IN_AGENT_STEP: ContextVar[bool] = ContextVar("runtime_agent_step", default=False)
 _APPLIED = False
+_BUDGET_READ_RETRY_DELAYS = (0.05, 0.1, 0.2)
+
+
+def _read_budget_text(path: Path) -> str:
+    """Read the bind-mounted budget file, retrying brief ENOENT races on rename."""
+    for delay in (*_BUDGET_READ_RETRY_DELAYS, None):
+        try:
+            return path.read_text()
+        except FileNotFoundError:
+            if delay is None:
+                raise
+            time.sleep(delay)
+    raise AssertionError("unreachable")
 
 
 def _read_deadline(conversation: LocalConversation) -> float | None:
@@ -70,7 +83,7 @@ def _read_deadline(conversation: LocalConversation) -> float | None:
     if not path:
         return None
     try:
-        payload = json.loads(Path(path).read_text())
+        payload = json.loads(_read_budget_text(Path(path)))
         conversation_id = payload["conversation_id"]
         if not isinstance(conversation_id, str) or not conversation_id:
             raise ValueError("conversation_id must be a non-empty string")

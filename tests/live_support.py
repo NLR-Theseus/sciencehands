@@ -110,6 +110,7 @@ def isolate_live_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
     }.items():
         monkeypatch.setenv(name, value)
+    monkeypatch.delenv("SCIENCEHANDS_TEAM", raising=False)
 
 
 def leftover_resources(tmp_path: Path) -> list[str]:
@@ -379,8 +380,6 @@ class LiveDaemon:
         env["PYTHONUNBUFFERED"] = "1"
         env["DRY_RUN"] = "0"
         env.pop("SCIENCEHANDS_HUMAN_ADVISOR_AUTO_LABEL", None)
-        env.pop("SCIENCEHANDS_GH_APP_CLIENT_ID", None)
-        env.pop("SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH", None)
         env.update(extra_env or {})
         command = [
             sys.executable, "-m", "sciencehands.cli", "start",

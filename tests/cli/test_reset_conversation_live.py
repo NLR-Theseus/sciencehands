@@ -169,6 +169,10 @@ def test_live_stop_reset_and_resume(
         assert (workspace / "agent_conversations" / old_id).is_dir()
 
         run_cli(repo, "resume", *control_scope)
+        if role is AgentRole.SWE_AGENT:
+            # Issue-scoped resume intentionally leaves stopped ephemeral SWE
+            # sessions stopped until explicitly resumed by --session-id.
+            run_cli(repo, "resume", "--session-id", sid)
         new_id = wait_for_prompt(workspace, 1, "NEW container with a FRESH clone")
         assert new_id != old_id
         assert (workspace / "agent_conversations" / old_id).is_dir()

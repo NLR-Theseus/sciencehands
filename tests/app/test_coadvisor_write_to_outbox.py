@@ -28,8 +28,10 @@ from typing import Any
 
 import pytest
 
+from sciencehands import settings
 from sciencehands.agents import ScienceHandsAgent
 from sciencehands.common import detect_platform, load_yaml
+from tests.live_support import configured_llm_base_url, require_live_environment
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -168,6 +170,7 @@ def run_test(
     server_image: str,
     port: int | None,
     timeout_s: int,
+    tmp_path: Path,
 ) -> None:
     """Run the E2E test."""
     from openhands.sdk import LLM, Conversation, RemoteConversation
@@ -177,7 +180,7 @@ def run_test(
     gh_token = os.environ.get("GH_TOKEN", "")
     llm_api_key = os.environ.get("LLM_API_KEY", "")
     llm_model = os.getenv("LLM_MODEL", "litellm_proxy/gpt-5-mini")
-    llm_base_url = os.getenv("LLM_BASE_URL", "http://host.docker.internal:4000/")
+    llm_base_url = configured_llm_base_url(os.environ)
     assert gh_token, "GH_TOKEN not set"
     assert llm_api_key, "LLM_API_KEY not set"
 
@@ -200,6 +203,10 @@ def run_test(
         drop_params=True,
     )
 
+    secrets_file = tmp_path / "secrets.env"
+    secrets_file.write_text("", encoding="utf-8")
+    secrets_file.chmod(0o600)
+
     # --- Volumes (aligned with production runner mounts) ---
     system_prompt_dir = (
         f"{PROJECT_ROOT}/sciencehands/agents/prompts/coadvisor:"
@@ -217,6 +224,7 @@ def run_test(
         system_prompt_dir,
         shared_prompts_dir,
         skills_dir,
+        f"{secrets_file}:/run/secrets/secrets.env:ro",
     ]
 
     # --- DockerWorkspace ---
@@ -273,6 +281,8 @@ def run_test(
         assert isinstance(agent_config, dict) and agent_config, (
             f"invalid or empty role config at {config_path}"
         )
+        agent_config["default"]["model"] = llm_model
+        agent_config["default"]["condenser_model"] = llm_model
 
         agent_builder = ScienceHandsAgent(
             role="coadvisor",
@@ -379,21 +389,18 @@ def run_test(
 @pytest.mark.llm
 @pytest.mark.network
 @pytest.mark.slow
-def test_coadvisor_writes_launch_cosolver_action_e2e() -> None:
-    if not os.environ.get("GH_TOKEN"):
-        pytest.skip("GH_TOKEN is required for coadvisor outbox integration test")
-    if not os.environ.get("LLM_API_KEY"):
-        pytest.skip("LLM_API_KEY is required for coadvisor outbox integration test")
-    if not os.getenv("SCIENCEHANDS_AGENT_SERVER_IMAGE"):
-        pytest.skip(
-            "SCIENCEHANDS_AGENT_SERVER_IMAGE is required for DockerWorkspace integration test"
-        )
+def test_coadvisor_writes_launch_cosolver_action_e2e(tmp_path: Path) -> None:
+    require_live_environment(("GH_TOKEN", "LLM_API_KEY"), executables=("docker",))
+    server_image = os.getenv(
+        "SCIENCEHANDS_AGENT_SERVER_IMAGE", settings.DEFAULT_AGENT_SERVER_IMAGE
+    )
 
     _run_communication_mcp_contract_tests()
     port_env = os.getenv("SCIENCEHANDS_E2E_PORT")
     run_test(
         repo=os.getenv("REPO", "NLR-Theseus/discoverybench_assistant_polling_testing"),
-        server_image=os.getenv("SCIENCEHANDS_AGENT_SERVER_IMAGE", ""),
+        server_image=server_image,
         port=int(port_env) if port_env else None,
         timeout_s=int(os.getenv("SCIENCEHANDS_E2E_TIMEOUT", "120")),
+        tmp_path=tmp_path,
     )

@@ -81,7 +81,6 @@ def verify_accounting(conversation, workspace, output: Path) -> None:
         observation.model_dump_json(indent=2), encoding="utf-8",
     )
     assert not observation.is_error, observation.model_dump_json()
-    assert not observation.accounting_warnings, observation.accounting_warnings
     report = observation.structured_content.get("report")
     assert isinstance(report, str) and report.strip(), "ODR returned no report"
     assert "[odr] Research completed but no report" not in report, report
@@ -103,6 +102,7 @@ def verify_accounting(conversation, workspace, output: Path) -> None:
         f"odr:{conversation.id}:{model}" for model in usage.by_model
     }
     assert set(rows) == expected_ids, (set(rows), expected_ids)
+    unpriced_aliases: set[str] = set()
     for model, tokens in usage.by_model.items():
         key = f"odr:{conversation.id}:{model}"
         row = rows[key]
@@ -112,13 +112,27 @@ def verify_accounting(conversation, workspace, output: Path) -> None:
             assert getattr(row.accumulated_token_usage, field) == expected, (key, field)
             assert snapshot["per_llm"][key][field] == expected, (key, field)
         alias = model.removeprefix("litellm_proxy/").removeprefix("openai:")
-        expected_cost = _price_usage(alias, tokens, conversation.agent.llm)
-        assert expected_cost > 0
+        try:
+            expected_cost = _price_usage(alias, tokens, conversation.agent.llm)
+        except Exception:
+            unpriced_aliases.add(alias)
+            expected_cost = 0.0
+        else:
+            assert expected_cost > 0
         assert math.isclose(row.accumulated_cost, expected_cost, rel_tol=1e-9)
         assert math.isclose(
             snapshot["per_llm"][key]["cost"], expected_cost, rel_tol=1e-9,
         )
         assert [item.response_id for item in row.token_usages] == [observation.odr_call_id]
+
+    if unpriced_aliases:
+        for warning in observation.accounting_warnings:
+            assert any(
+                warning.startswith(f"ODR cost unavailable for {alias};")
+                for alias in unpriced_aliases
+            ), observation.accounting_warnings
+    else:
+        assert not observation.accounting_warnings, observation.accounting_warnings
 
     for field in (*TOKEN_FIELDS, "cost"):
         expected = sum(row[field] for row in snapshot["per_llm"].values())

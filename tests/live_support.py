@@ -271,18 +271,33 @@ def lifecycle_lock_path(repo: str) -> Path:
 
 
 def flock_waiters(lock_path: Path) -> set[int]:
-    """PIDs currently blocked in ``flock`` on ``lock_path`` (Linux ``/proc/locks``)."""
-    inode = lock_path.stat().st_ino
-    waiters: set[int] = set()
-    for line in Path("/proc/locks").read_text().splitlines():
-        fields = line.split()
-        if "->" not in fields or "FLOCK" not in fields:
-            continue
-        for index, field in enumerate(fields):
-            parts = field.split(":")
-            if len(parts) == 3 and parts[2].isdigit() and int(parts[2]) == inode:
-                waiters.add(int(fields[index - 1]))
-    return waiters
+    """PIDs currently waiting on ``lock_path`` (Linux ``/proc/locks``, macOS ``lsof``)."""
+    proc_locks = Path("/proc/locks")
+    if proc_locks.is_file():
+        inode = lock_path.stat().st_ino
+        waiters: set[int] = set()
+        for line in proc_locks.read_text().splitlines():
+            fields = line.split()
+            if "->" not in fields or "FLOCK" not in fields:
+                continue
+            for index, field in enumerate(fields):
+                parts = field.split(":")
+                if len(parts) == 3 and parts[2].isdigit() and int(parts[2]) == inode:
+                    waiters.add(int(fields[index - 1]))
+        return waiters
+
+    # macOS/BSD have no /proc/locks: any other process holding the lock file open
+    # while the test holds the exclusive flock has reached the lock acquisition path.
+    result = subprocess.run(
+        ["lsof", "-t", str(lock_path)],
+        capture_output=True, text=True, check=False, timeout=10,
+    )
+    self_pid = os.getpid()
+    return {
+        int(line)
+        for line in result.stdout.splitlines()
+        if line.strip().isdigit() and int(line) != self_pid
+    }
 
 
 def wait_for_flock_waiters(lock_path: Path, pids: set[int], *, timeout: float = 30) -> None:

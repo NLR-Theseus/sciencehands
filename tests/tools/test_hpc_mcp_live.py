@@ -28,8 +28,9 @@ import shlex
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -55,6 +56,14 @@ IDENTITY = "HPCMCPSmokeTest"
 PROJECT_NAME = "hpc-mcp-test"
 CONTAINER_PROJECT = f"/workspace/project/{PROJECT_NAME}"
 HPC_SOURCE = base_runner.PROJECT_ROOT / "thes_mcp" / "third_party" / "hpc"
+INSTALLER_SCRIPT = (
+    base_runner.PROJECT_ROOT
+    / "third_party"
+    / "sciencehands-awesome-contrib"
+    / "scripts"
+    / "unpack_sciencehands.py"
+)
+HPC_OVERLAY_VARIATION = os.environ.get("HPC_MCP_TEST_VARIATION", "SH_DEFAULT_TEAM_0")
 # The image installs the checkout editable at /tmp/sciencehands, so this is what
 # `python -m thes_mcp.third_party.hpc.mcp_server` imports inside the container.
 CONTAINER_HPC_SOURCE = "/tmp/sciencehands/thes_mcp/third_party/hpc"
@@ -199,6 +208,52 @@ def docker_llm_url(url: str | None) -> str | None:
 
 
 @contextmanager
+def _ensure_hpc_overlay():
+    """Unpack the default team overlay when HPC MCP is absent, then restore."""
+    if (HPC_SOURCE / "mcp_server.py").is_file():
+        yield
+        return
+    if not INSTALLER_SCRIPT.is_file():
+        pytest.skip(
+            f"HPC MCP server not found at {HPC_SOURCE} and installer missing at "
+            f"{INSTALLER_SCRIPT}; initialize third_party/sciencehands-awesome-contrib first"
+        )
+    subprocess.run(
+        [
+            sys.executable,
+            str(INSTALLER_SCRIPT),
+            "--variation",
+            HPC_OVERLAY_VARIATION,
+            "--sciencehands-root",
+            str(base_runner.paths.PACKAGE_ROOT),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert (HPC_SOURCE / "mcp_server.py").is_file(), (
+        f"Unpacking {HPC_OVERLAY_VARIATION} did not produce {HPC_SOURCE / 'mcp_server.py'}"
+    )
+    try:
+        yield
+    finally:
+        subprocess.run(
+            [
+                sys.executable,
+                str(INSTALLER_SCRIPT),
+                "--restore",
+                "--sciencehands-root",
+                str(base_runner.paths.PACKAGE_ROOT),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+
+
+@contextmanager
 def conversation_deadline():
     def expired(_signum, _frame):
         raise TimeoutError(f"HPC MCP conversation exceeded {DEADLINE_SECONDS}s")
@@ -227,13 +282,11 @@ def test_cosolver_hpc_mcp_tools_in_docker(tmp_path: Path) -> None:
     subprocess.run(
         ["docker", "image", "inspect", image], check=True, capture_output=True, timeout=30
     )
-    assert (HPC_SOURCE / "mcp_server.py").is_file(), (
-        f"HPC MCP server not found at {HPC_SOURCE}; install the team overlay first"
-    )
     source_secrets = Path(os.environ.get(
         "HPC_MCP_TEST_SECRETS", str(base_runner.PROJECT_ROOT / "secrets.env")
     )).expanduser()
-    assert source_secrets.is_file(), f"Live test secrets file not found: {source_secrets}"
+    if not source_secrets.is_file():
+        pytest.skip(f"Live test secrets file not found: {source_secrets}")
     # Tests redirect SCIENCEHANDS_HOME; stage the real secrets where base_runner reads them.
     secrets_path = settings.secrets_env_file()
     secrets_path.parent.mkdir(parents=True, exist_ok=True)
@@ -255,7 +308,9 @@ def test_cosolver_hpc_mcp_tools_in_docker(tmp_path: Path) -> None:
     project.chmod(0o777)
     print(f"\nHPC MCP test artifacts: {project}", flush=True)
 
-    try:
+    with ExitStack() as stack:
+        stack.enter_context(_ensure_hpc_overlay())
+        stack.callback(restore_tmp_path_ownership, project, image=image)
         # --- Build the agent as base_runner does ---------------------------
         agent_config = load_yaml(
             base_runner.paths.PACKAGE_ROOT / "agents" / "config" / ROLE / "default.yaml"
@@ -274,7 +329,11 @@ def test_cosolver_hpc_mcp_tools_in_docker(tmp_path: Path) -> None:
         mcp_config = builder._build_mcp()
         assert {"cosolver", "hpc"} <= set(mcp_config["mcpServers"]), mcp_config
         hpc_server = mcp_config["mcpServers"]["hpc"]
-        assert "thes_mcp.third_party.hpc.mcp_server" in " ".join(hpc_server["args"])
+        hpc_cmd = " ".join(hpc_server["args"])
+        assert (
+            "thes_mcp/third_party/hpc/mcp_server.py" in hpc_cmd
+            or "thes_mcp.third_party.hpc.mcp_server" in hpc_cmd
+        ), hpc_cmd
         assert "hpc-run" in {skill.name for skill in builder._build_agent_context().skills}
         (project / "mcp.json").write_text(
             json.dumps({"mcpServers": {"hpc": hpc_server}}), encoding="utf-8"
@@ -397,5 +456,3 @@ def test_cosolver_hpc_mcp_tools_in_docker(tmp_path: Path) -> None:
             f"\nPASS: user={reported['user']} scratch={reported['scratch']} "
             f"tools={len(registered)} artifacts={project}"
         )
-    finally:
-        restore_tmp_path_ownership(project, image=image)

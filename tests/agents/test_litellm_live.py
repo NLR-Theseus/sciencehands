@@ -20,10 +20,10 @@ pytestmark = [pytest.mark.integration, pytest.mark.network, pytest.mark.llm]
 
 def test_litellm_agent_conversation(tmp_path: Path) -> None:
     """Smoke test that an agent can run a turn through the LiteLLM proxy."""
-    base_url = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:4000")
+    base_url = os.environ.get("LLM_BASE_URL", "http://0.0.0.0:4000")
     parsed = urlsplit(base_url)
     if parsed.hostname == "host.docker.internal":
-        host = f"127.0.0.1:{parsed.port}" if parsed.port else "127.0.0.1"
+        host = f"0.0.0.0:{parsed.port}" if parsed.port else "0.0.0.0"
         base_url = urlunsplit(parsed._replace(netloc=host))
     llm = LLM(
         model=os.environ.get("LLM_MODEL", "litellm_proxy/gpt-5-mini"),

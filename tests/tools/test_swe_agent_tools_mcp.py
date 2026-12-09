@@ -9,6 +9,7 @@ Run:
 
 import os
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
 import pytest
 
@@ -79,10 +80,15 @@ def run_smoke(
     print(f"Set PROJECT_ROOT to {resolved_project_root}")
 
     # ── LLM ──────────────────────────────────────────────────────────────────────
+    base_url = os.environ.get("LLM_BASE_URL", "http://127.0.0.1:4000")
+    parsed = urlsplit(base_url)
+    if parsed.hostname == "host.docker.internal":
+        host = f"127.0.0.1:{parsed.port}" if parsed.port else "127.0.0.1"
+        base_url = urlunsplit(parsed._replace(netloc=host))
     llm = LLM(
         model=llm_model,
-        api_key="sk-1234",
-        base_url="http://0.0.0.0:4000",
+        api_key=os.environ.get("LLM_API_KEY", "sk-1234"),
+        base_url=base_url,
     )
 
     # ── Determine which shared swe-agent tools to run ───────────────────────────

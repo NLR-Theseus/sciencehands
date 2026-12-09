@@ -42,7 +42,6 @@ from sciencehands.mcp_config import (
 )
 from sciencehands.openhands_patches import (
     apply_mcp_data_envelope_unwrap,
-    apply_runtime_status,
     apply_odr_usage_accounting,
     apply_llm_restore_metrics_telemetry_sync,
     apply_llm_registry_telemetry_callbacks
@@ -1275,7 +1274,6 @@ class ScienceHandsAgent:
         """Create an OpenHands Agent from role config and the provided LLM."""
         settings.validate_numeric_values(os.environ)
         apply_mcp_data_envelope_unwrap()
-        apply_runtime_status()
         apply_odr_usage_accounting()
         apply_llm_restore_metrics_telemetry_sync()
         apply_llm_registry_telemetry_callbacks()

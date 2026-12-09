@@ -537,7 +537,7 @@ def test_hpc_host_and_selected_team_are_checked_independently(tmp_path):
     teams = tmp_path / "third_party/sciencehands-awesome-contrib/agent_teams/default"
     teams.mkdir(parents=True)
     (teams / "team_config.yaml").write_text(
-        "team: default\nvariations:\n  SH_DEFAULT_TEAM_0: {}\n"
+        "team: default\nvariations:\n  SH_DEFAULT_TEAM_1: {}\n"
         "mcp_servers:\n  - source: hpc\n    target: third_party/hpc\n"
     )
     package = tmp_path / "sciencehands"
@@ -545,7 +545,7 @@ def test_hpc_host_and_selected_team_are_checked_independently(tmp_path):
     env = {"SFAPI_KEY_PATH": "/missing"}
     assert health.hpc_host_check(env, None).status == health.ERROR
     assert health.hpc_team_check(env, tmp_path).status == health.ERROR
-    active = {"team": "default", "variation_id": "SH_DEFAULT_TEAM_0"}
+    active = {"team": "default", "variation_id": "SH_DEFAULT_TEAM_1"}
     (package / "_active_team.json").write_text(json.dumps(active))
     assert health.hpc_team_check(env, tmp_path).status == health.ERROR
     ownership = {**active, "installed_paths": ["thes_mcp/third_party/hpc"]}

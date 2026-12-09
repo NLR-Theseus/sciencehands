@@ -66,7 +66,7 @@ def prepare(
         p.say("  [x] error:   team installation requires an initialized contrib submodule")
         return False
 
-    team = env.get("SCIENCEHANDS_TEAM") or "SH_DEFAULT_TEAM_0"
+    team = env.get("SCIENCEHANDS_TEAM") or "SH_DEFAULT_TEAM_1"
     package_root = root / "sciencehands"
     active_path = package_root / "_active_team.json"
     if active_path.is_file():

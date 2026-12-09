@@ -3,7 +3,7 @@
 #
 # The settings that used to be edited into this file now live in a settings file
 # outside the repo. Run `sciencehands init` once to write it, or see
-# docs/sciencehands/app.md#settings-and-sciencehands-start. Anything already
+# docs/app.md#settings-and-sciencehands-start. Anything already
 # exported in your shell still takes precedence, so an existing wrapper script
 # that exports variables and then calls this one keeps working.
 set -euo pipefail

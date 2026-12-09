@@ -121,7 +121,7 @@ def wait_for_installation(
             raise gac.AppCreateError(
                 f"The App was not installed within {int(timeout_s)}s. Install it at "
                 f"{app.install_url}, then set its secrets as shown under "
-                "\"Creating the renderer App\" in docs/sciencehands/app.md."
+                "\"Creating the renderer App\" in docs/github-app.md."
             )
         sleep(INSTALL_POLL_S)
 
@@ -309,11 +309,11 @@ def run_create_renderer(
         raise gac.AppCreateError(
             f"The renderer App is not installed on {', '.join(missing)}. "
             f"Add these repositories at {app.install_url}, then set their secrets "
-            'as shown under "Creating the renderer App" in docs/sciencehands/app.md.'
+            'as shown under "Creating the renderer App" in docs/github-app.md.'
         )
     if not targets and (not org or inst.selection != "all"):
         say("No repositories to configure. Run the command again with --repo OWNER/REPO, or set the")
-        say("  secrets by hand (see \"Creating the renderer App\" in docs/sciencehands/app.md).")
+        say("  secrets by hand (see \"Creating the renderer App\" in docs/github-app.md).")
         return app
 
     say("Storing the App's id and key as Actions secrets:")

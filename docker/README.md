@@ -42,9 +42,9 @@ Team overlays are not baked into Docker images. Select a variation with
 `third_party/sciencehands-awesome-contrib` submodule and mounts the generated
 ScienceHands resources read-only into the agent container.
 
-See [Agent Team Harness](../docs/sciencehands/agent-team-harness.md) for the
-overlay design and [Agent Model](../docs/sciencehands/agent.md) for YAML and
-runtime configuration.
+See [Agent Teams and Configuration](../docs/agent-team-harness.md) for team
+selection and YAML configuration, and [Agent Assembly](../docs/agent-assembly.md) for
+overlay internals and runtime behavior.
 
 ## Files
 

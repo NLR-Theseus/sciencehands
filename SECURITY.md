@@ -50,7 +50,7 @@ credentials. The following are in scope:
 - Content posted on a target repository (issues, pull requests, comments,
   Discussions) that makes an agent leak credentials, act on a repository it
   was not asked to work on, or exceed the GitHub App permissions documented in
-  [the GitHub App guide](docs/sciencehands/github-app.md)
+  [the GitHub App guide](docs/github-app.md)
 - Escapes from the agent-server container to the host
 - GitHub App token handling, including tokens outliving their intended use
 - CI workflow vulnerabilities, including those reachable from fork pull

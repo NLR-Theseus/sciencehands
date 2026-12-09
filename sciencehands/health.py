@@ -232,7 +232,7 @@ def hpc_team_check(env: Dict[str, str], root: Optional[Path]) -> Result:
     label = "HPC configured team"
     required = hpc_configured(env)
     unavailable = ERROR if required else SKIPPED
-    team = env.get("SCIENCEHANDS_TEAM") or "SH_DEFAULT_TEAM_0"
+    team = env.get("SCIENCEHANDS_TEAM") or "SH_DEFAULT_TEAM_1"
     if root is None:
         return Result(label, SKIPPED, "team manifests unavailable outside a checkout")
     teams = root / "third_party" / "sciencehands-awesome-contrib" / "agent_teams"

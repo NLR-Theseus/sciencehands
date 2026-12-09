@@ -1,7 +1,6 @@
 # Bring your own GitHub App
 
-ScienceHands acts on GitHub as a **GitHub App**: the daemon polls your repositories and the
-agents comment, push branches and open pull requests as `<your-app>[bot]`. Two ways to get
+ScienceHands acts on GitHub as a **GitHub App**. A self-hosted daemon polls your repositories and the agents comment, push branches and open pull requests as `<your-app>[bot]`. Two ways to get
 one:
 
 - **Your team already has one:** [join it](#join-your-teams-app) with its settings and a
@@ -121,7 +120,7 @@ The manifest `sciencehands github-app create` sends is this file,
   and deleting issues in `sciencehands reset-repo`, need repository admin. ScienceHands does
   those with an admin token you hold, never the App:
   `SCIENCEHANDS_TEAM_RENDER_PROVISION_TOKEN`, or your own `gh` login. See
-  [ruleset bypass automation](app.md#ruleset-bypass-automation).
+  [ruleset bypass automation](#ruleset-bypass-automation).
 - **Actions.** `reset-repo` cancels and deletes workflow runs with the same admin
   credentials.
 
@@ -190,7 +189,9 @@ sciencehands init --repo OWNER/REPO
 ```
 
 Every setting, its value (secrets masked) and where it came from: `sciencehands config show`.
-How the token is minted and rotated: [credentials and the private key](app.md#credentials-and-the-private-key).
+To verify a key without launching the daemon, run `python scripts/gh_app_token.py --repo OWNER/REPO`.
+For how hourly token rotation reaches running containers, see
+[Token rotation and Team Renderer internals](app-internals.md#token-rotation-and-team-renderer-internals).
 
 ## Register the App by hand
 
@@ -208,19 +209,6 @@ If the browser flow is not an option, for example on a machine without a browser
 7. [Install it](#install-it-on-your-repositories) and
    [connect it](#connect-it-to-sciencehands).
 
-## GitHub Enterprise Server
-
-Everything above works on Enterprise Server. The App must be registered on that instance;
-an App from github.com cannot reach it.
-
-```bash
-sciencehands github-app create --host github.example.com --org YOUR_ORG
-```
-
-The command records the host in your settings file as `SCIENCEHANDS_GITHUB_HOST`, as it does for github.com. Enterprise
-Server has no GitHub-hosted runners, so also set `SCIENCEHANDS_TEAM_RUNS_ON` to your runners'
-label; `sciencehands init` asks for it when the host is not github.com. Agent containers
-need an agent-server image built with Enterprise support.
 
 ## The Team Renderer App
 
@@ -228,15 +216,63 @@ Team management's workflow commits generated roster files back to the default br
 keeps the pinned team discussion up to date. It does both as a second, dedicated App, which
 is allowed to bypass the branch's pull-request rule, so the agents' App stays gated. It needs
 only **Contents: write**, **Discussions: write** and **Metadata: read**, and it is used only
-inside GitHub Actions. Team management requires it. Create it when you set up team
-management:
+inside GitHub Actions. Team management requires it.
+
+### Creating the renderer App
+
+Run this once when setting up team management (required when
+`enable_team_management` is on):
 
 ```bash
 sciencehands github-app create --renderer --repo OWNER/REPO
 ```
 
-You click Create and Install; the command stores the App's id and key as Actions secrets and
-adds it to ruleset bypass lists. Details: [creating the renderer App](app.md#creating-the-renderer-app).
+1. Opens the prefilled App page (Contents and Discussions read/write, no
+   webhook). Click **Create GitHub App**. The key is saved next to your settings
+   file (mode 600) and `SCIENCEHANDS_TEAM_RENDER_APP_ID` is recorded there.
+2. Opens the install page. Install the App on the repos that use team management.
+3. Stores `TEAM_RENDER_APP_ID` and `TEAM_RENDER_APP_PRIVATE_KEY` as Actions
+   secrets (org-level for org repos, repo-level for personal repos).
+4. Adds the App to the bypass list of every ruleset on those repos that requires
+   pull requests.
+
+Pass `--org ORG` instead of `--repo` to create it for an organization without
+naming repos, and `--host` for GitHub Enterprise Server. Steps 3 and 4 require
+admin on the org or repos; if they fail, set the secrets by hand:
+
+```bash
+gh secret set TEAM_RENDER_APP_ID --repo OWNER/REPO --body APP_ID
+gh secret set TEAM_RENDER_APP_PRIVATE_KEY --repo OWNER/REPO < renderer.private-key.pem
+```
+
+(`--org ORG --visibility selected --repos NAME` instead of `--repo` for org
+secrets.) Rulesets on private repos owned by a personal account require GitHub
+Pro or a paid plan.
+
+### Ruleset bypass automation
+
+At daemon startup (and during `github-app create --renderer`), ScienceHands
+conservatively appends the Team Renderer App to the `bypass_actors` of existing
+branch rulesets that require pull requests. It never creates or removes rules
+and never touches other bypass actors.
+
+Writing a ruleset bypass requires **repo Admin**. Keep the agent-shared token
+non-admin and set a dedicated admin token in
+`SCIENCEHANDS_TEAM_RENDER_PROVISION_TOKEN` in your **host environment** (never
+`secrets.env`).
+
+If no admin token is available, add the renderer App to the bypass list **once,
+by hand**:
+
+1. Open the repo's **Settings → Rules → Rulesets** and click the ruleset that
+   requires pull requests on the default branch.
+2. Under **Bypass list**, click **Add bypass** and pick the renderer App
+   (visible once installed on the repo).
+3. Leave its mode as **Always allow** and click **Save changes**.
+
+Classic branch-protection rules have no App bypass list on personal accounts;
+use a ruleset instead. For **org-level rulesets**, add the App to the bypass in
+the organization's ruleset settings once so every repo inherits it.
 
 ### Adding an existing renderer App
 
@@ -276,7 +312,7 @@ already done for repositories your organization has set up before.
    and update the secret. Never put this key in the daemon settings or `secrets.env`.
 
 4. Ensure the App is in the PR-required ruleset's bypass list with **Always allow**. See
-   [ruleset bypass automation](app.md#ruleset-bypass-automation) for the manual steps.
+   [ruleset bypass automation](#ruleset-bypass-automation) for the manual steps.
 
 The local `SCIENCEHANDS_TEAM_RENDER_APP_ID` setting is used by the daemon; the two Actions
 secrets are used by the workflow. `sciencehands doctor --repo OWNER/REPO` does not verify
@@ -334,11 +370,25 @@ Replace `YOUR_ORG` and `REPO` below.
     ```
 
     Someone with admin on the repository adds one; see
-    [Ruleset bypass automation](app.md#ruleset-bypass-automation).
+    [Ruleset bypass automation](#ruleset-bypass-automation).
 
 5. **If the teammate has not joined the App yet,** send them its settings and a private key
    made for them ([Join your team's App](#join-your-teams-app)). They then run
    `sciencehands github-app check --repo YOUR_ORG/REPO`.
+
+## GitHub Enterprise Server
+
+Everything above works on Enterprise Server. The App must be registered on that instance;
+an App from github.com cannot reach it.
+
+```bash
+sciencehands github-app create --host github.example.com --org YOUR_ORG
+```
+
+The command records the host in your settings file as `SCIENCEHANDS_GITHUB_HOST`, as it does for github.com. Enterprise
+Server has no GitHub-hosted runners, so also set `SCIENCEHANDS_TEAM_RUNS_ON` to your runners'
+label; `sciencehands init` asks for it when the host is not github.com. Agent containers
+need an agent-server image built with Enterprise support.
 
 ## Troubleshooting
 

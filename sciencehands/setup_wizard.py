@@ -174,9 +174,13 @@ class Wizard:
         value = st.expand_value(setting, raw)
         if setting.path:
             value = str(Path(value).resolve())
-        # Accepting a default by typing it out should not pin it in the file.
-        if setting.default is not None and value == st.expand_value(setting, setting.default) \
-                and name not in self.in_file:
+        # Leave a default unpinned only if another settings layer isn't overriding it.
+        if (
+            name not in self.in_file
+            and setting.default is not None
+            and value == st.expand_value(setting, setting.default)
+            and value == self.res.get(name)
+        ):
             return value
         self.updates[name] = value
         return value

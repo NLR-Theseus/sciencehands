@@ -340,6 +340,22 @@ def test_agent_server_default_is_not_pinned():
     assert st.resolve().get("SCIENCEHANDS_AGENT_SERVER_IMAGE") == st.DEFAULT_AGENT_SERVER_IMAGE
 
 
+def test_typing_default_image_overrides_image_from_secrets_env():
+    name = "SCIENCEHANDS_AGENT_SERVER_IMAGE"
+    st.update_env_file(st.secrets_env_file(), {name: "registry.example/agent:old"})
+    script = Script(
+        asks=["", "", "", "", "y"], secrets=["", "", ""],
+        with_app=True, image=st.DEFAULT_AGENT_SERVER_IMAGE,
+    )
+
+    rc, target = _run(script)
+
+    script.done()
+    assert rc == 0
+    assert st.resolve().get(name) == st.DEFAULT_AGENT_SERVER_IMAGE
+    assert st.read_env_file(target)[name] == st.DEFAULT_AGENT_SERVER_IMAGE
+
+
 def test_agent_server_enter_keeps_a_shell_override(monkeypatch):
     monkeypatch.setenv("SCIENCEHANDS_AGENT_SERVER_IMAGE", "registry.example/agent:shell")
     script = Script(

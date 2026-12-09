@@ -1,5 +1,8 @@
-<img alt="ScienceHands: research teams of humans and agents, native to GitHub" src="assets/sciencehands-banner-light.png#gh-light-mode-only">
-<img alt="ScienceHands: research teams of humans and agents, native to GitHub" src="assets/sciencehands-banner-dark.png#gh-dark-mode-only">
+<img alt="ScienceHands: research teams of humans and agents, native to GitHub" src="docs/assets/sciencehands-banner-light.png#gh-light-mode-only">
+<img alt="ScienceHands: research teams of humans and agents, native to GitHub" src="docs/assets/sciencehands-banner-dark.png#gh-dark-mode-only">
+
+[![License: BSD 3-Clause](https://img.shields.io/badge/license-BSD%203--Clause-blue)](LICENSE)
+[![View latest releases](https://img.shields.io/badge/releases-view%20latest-orange)](https://github.com/NLR-Theseus/sciencehands/releases)
 
 # Overview
 

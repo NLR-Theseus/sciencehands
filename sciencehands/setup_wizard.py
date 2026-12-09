@@ -332,7 +332,7 @@ class Wizard:
         """What agents need, written to secrets.env from the answers already given.
 
         Only the settings marked ``agent`` in ``settings.py``; anything else already in
-        the file (AWS credentials, TAVILY_API_KEY, whatever secrets_create.sh wrote) is
+        the file (AWS credentials, TAVILY_API_KEY, or other custom entries) is
         left untouched by ``update_env_file``.
         """
         target = self.secrets_file

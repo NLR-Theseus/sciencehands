@@ -29,7 +29,7 @@ sciencehands init          # asks for credentials + LLM endpoint, writes the use
 sciencehands doctor --repo OWNER/REPO  # checks settings, GitHub, Team Renderer App id, image, LLM, MCP servers
 sciencehands config show   # settings, their sources, and masked secret values
 sciencehands config set KEY VALUE  # save one setting to your settings file; `config unset KEY` removes it
-sciencehands start --repo OWNER/REPO [--enable-otel] [daemon flags…]
+sciencehands start --repo OWNER/REPO [daemon flags…]
 ```
 
 Where a configuration value comes from, highest precedence first:

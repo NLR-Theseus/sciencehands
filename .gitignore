@@ -69,10 +69,7 @@ sciencehands/skills/OVERLAY_MANIFEST.json
 
 # Third party
 thes_mcp/third_party/
-third_party/otelcol-contrib
 third_party/README.md
-otelcol-contrib
-otelcol-contrib.tar.gz
 
 # Per-directory ScienceHands settings (sciencehands init --project); holds secrets.
 .sciencehands.env

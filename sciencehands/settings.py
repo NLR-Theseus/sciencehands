@@ -311,20 +311,6 @@ SETTINGS: Tuple[Setting, ...] = (
         "1 = label every open Issue so the advisor is looped in automatically.",
         default="0",
     ),
-    # --- Tracing (see `sciencehands start --enable-otel`) --------------------
-    Setting(
-        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "Tracing",
-        "OTLP endpoint reachable from Docker (e.g. http://<host LAN IP>:4318).",
-        runner=True,
-    ),
-    Setting(
-        "OTEL_EXPORTER_OTLP_TRACES_HEADERS", "Tracing", "OTLP exporter headers.",
-        secret=True, runner=True,
-    ),
-    Setting(
-        "OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "Tracing", "OTLP protocol.", runner=True,
-    ),
-    Setting("OTEL_SERVICE_NAME", "Tracing", "Service name on traces.", runner=True),
     Setting(
         "SCIENCEHANDS_TRIGGER_RATE_LIMIT", "Daemon",
         "Most triggers (comments, mentions, labelled issues or PRs) the daemon accepts "

@@ -206,17 +206,6 @@ def test_start_names_the_model_it_resolved_and_where_it_came_from(monkeypatch, l
     assert "first model in" in line
 
 
-def test_enable_otel_needs_an_endpoint_and_fills_in_the_rest(monkeypatch, launched, capsys):
-    _with_app(monkeypatch)
-    assert _main(monkeypatch, "start", "--enable-otel") == 2
-    assert "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT" in capsys.readouterr().err
-
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://10.0.0.5:4318")
-    assert _main(monkeypatch, "start", "--enable-otel") == 0
-    assert launched["env"]["OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"] == "http/protobuf"
-    assert launched["env"]["OTEL_SERVICE_NAME"] == "openhands"
-
-
 def test_host_problems_block_the_launch(monkeypatch, launched, capsys):
     _with_app(monkeypatch)
     monkeypatch.setattr(

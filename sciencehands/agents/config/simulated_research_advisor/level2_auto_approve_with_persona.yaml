@@ -23,8 +23,8 @@ heartbeat_interval_max_hours: 1.0
 heartbeat_interval_step_hours: 0.5
 
 shared: &shared
-  model: litellm_proxy/gpt-5.4
-  condenser_model: litellm_proxy/gpt-5-mini
+  #model: litellm_proxy/gpt-5.4
+  #condenser_model: litellm_proxy/gpt-5-mini
   system_prompt:
     filename: auto_approve_with_persona.aa.j2
     kwargs:

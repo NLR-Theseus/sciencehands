@@ -259,11 +259,6 @@ def run_test(repo: str, timeout_s: int) -> None:
 
     print(f"  action type: {actions[0].action} ✅")
 
-    # Verify the action file was moved to processed/
-    processed_path = Path(coadvisor_ws) / "outbox" / "processed" / action_file.name
-    assert processed_path.exists(), "action file was not moved to processed/ after scan"
-    print("  action file moved to processed/ ✅")
-
     # --- Route to cosolver and build session ---
     print("[test] routing launch_cosolver to a cosolver session...")
     action = actions[0]

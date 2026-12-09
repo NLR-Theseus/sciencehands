@@ -33,7 +33,8 @@ swe_agent_server_docker: &swe_agent_server_docker
   args:
     - -lc
     - >-
-      export PYTHONPATH=/workspace:$PYTHONPATH && export PROJECT_ROOT="{project_root}"
+      if [ -f /run/secrets/secrets.env ]; then set -a && source /run/secrets/secrets.env && set +a; fi
+      && export PYTHONPATH=/workspace:$PYTHONPATH && export PROJECT_ROOT="{project_root}"
       && cd /workspace && /agent-server/.venv/bin/python -u -m thes_mcp.swe_agent.mcp_server {ablate_args}
   timeout: 300
   tools: *swe_agent_tools

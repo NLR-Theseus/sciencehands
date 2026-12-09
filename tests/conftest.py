@@ -164,6 +164,12 @@ def isolated_auth_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture(autouse=True)
+def isolated_team_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests from inheriting an ambient SCIENCEHANDS_TEAM overlay."""
+    monkeypatch.delenv("SCIENCEHANDS_TEAM", raising=False)
+
+
+@pytest.fixture(autouse=True)
 def isolated_session_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point the registry readers at a scratch file.
 

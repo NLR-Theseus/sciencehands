@@ -67,8 +67,8 @@ TEST_SESSION_PREFIX = "sh_test_inject_"
 # The initial task deliberately anchors on the word "apple".
 # The follow-up steers the cosolver to switch to "orange".
 INITIAL_TASK = (
-    "Skip task_intake, wait 30 seconds and then reply to the coadvisor with the single word: apple. "
-    "THEN proceed to the next action or task. "
+    "Skip task_intake. First use the terminal tool to run `sleep 45`, "
+    "and after that finishes reply to the coadvisor with the single word: apple. "
     "Call the message_coadvisor tool with message='apple'."
 )
 
@@ -79,11 +79,9 @@ STEERING_MESSAGE = (
     "Call the message_coadvisor tool with message='orange'."
 )
 
-# How long (seconds) to wait after starting the cosolver before injecting the
-# follow-up message.  A short delay gives the runner time to start the Docker
-# container and enter its inbox loop, but we deliberately send the follow-up
-# early enough that it may arrive while the first run() is still active.
-INJECTION_DELAY_S = 30
+# Short delay after the runner reports 'running' before injecting the steering
+# follow-up so the initial turn is actively executing its sleep command.
+INJECTION_DELAY_S = 5
 
 
 # ---------------------------------------------------------------------------
@@ -285,10 +283,18 @@ def run_test(repo: str, timeout_s: int) -> None:
         print(f"  debug: tmux attach -t {tmux_name}")
 
         # -------------------------------------------------------------- #
-        # 4. Wait briefly, then inject the steering follow-up message      #
+        # 4. Wait until the runner is actively running, then inject       #
         # -------------------------------------------------------------- #
+        print("\n[test] waiting for cosolver to reach 'running' before injecting steering...")
+        running_status = _wait_for_status(
+            cosolver_ws,
+            target_statuses=["running"],
+            timeout_s=min(120, timeout_s),
+            poll_interval=2.0,
+        )
+        assert running_status is not None, "cosolver did not reach 'running' status"
         print(
-            f"\n[test] waiting {INJECTION_DELAY_S}s before injecting steering message..."
+            f"[test] cosolver running; waiting {INJECTION_DELAY_S}s before injecting steering message..."
         )
         time.sleep(INJECTION_DELAY_S)
 

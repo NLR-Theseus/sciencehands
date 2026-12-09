@@ -121,7 +121,11 @@ def test_live_stop_reset_and_resume(
         manager.start_session(
             session,
             _build_runner_command(
-                str(RUNNER), session, trigger, is_main_role=role is AgentRole.COADVISOR
+                str(RUNNER),
+                session,
+                trigger,
+                agent_role_config="default.yaml",
+                is_main_role=role is AgentRole.COADVISOR,
             ),
         )
         workspace = Path(session.workspace_dir)
@@ -252,7 +256,11 @@ def test_live_pause_resume_retains_session_and_hard_resume_keeps_history(
         manager.start_session(
             session,
             _build_runner_command(
-                str(RUNNER), session, trigger, is_main_role=role is AgentRole.COADVISOR
+                str(RUNNER),
+                session,
+                trigger,
+                agent_role_config="default.yaml",
+                is_main_role=role is AgentRole.COADVISOR,
             ),
         )
         workspace = Path(session.workspace_dir)
@@ -1012,7 +1020,13 @@ def test_live_closed_cosolver_issue_is_not_replayed_after_reset_and_resume(
         daemon.wait_started()
         manager.start_session(
             session,
-            _build_runner_command(str(RUNNER), session, trigger, is_main_role=False),
+            _build_runner_command(
+                str(RUNNER),
+                session,
+                trigger,
+                agent_role_config="default.yaml",
+                is_main_role=False,
+            ),
         )
         workspace = Path(session.workspace_dir)
         conversation_id = wait_for_prompt(workspace, 0, marker)

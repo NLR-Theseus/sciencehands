@@ -334,7 +334,7 @@ def test_cosolver_hpc_mcp_tools_in_docker(tmp_path: Path) -> None:
             "thes_mcp/third_party/hpc/mcp_server.py" in hpc_cmd
             or "thes_mcp.third_party.hpc.mcp_server" in hpc_cmd
         ), hpc_cmd
-        assert "hpc-run" in {skill.name for skill in builder._build_agent_context().skills}
+        assert "launch-hpc-job" in {skill.name for skill in builder._build_agent_context().skills}
         (project / "mcp.json").write_text(
             json.dumps({"mcpServers": {"hpc": hpc_server}}), encoding="utf-8"
         )

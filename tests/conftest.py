@@ -156,6 +156,14 @@ def isolated_control_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
 
 
 @pytest.fixture(autouse=True)
+def isolated_auth_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep tests isolated from any host ~/.sciencehands_auth token files."""
+    auth_dir = tmp_path / "sciencehands_auth"
+    monkeypatch.setenv("SCIENCEHANDS_AUTH_DIR", str(auth_dir))
+    return auth_dir
+
+
+@pytest.fixture(autouse=True)
 def isolated_session_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point the registry readers at a scratch file.
 

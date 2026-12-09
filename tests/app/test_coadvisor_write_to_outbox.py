@@ -166,7 +166,7 @@ def _run_communication_mcp_contract_tests() -> None:
 def run_test(
     repo: str,
     server_image: str,
-    port: int,
+    port: int | None,
     timeout_s: int,
 ) -> None:
     """Run the E2E test."""
@@ -390,9 +390,10 @@ def test_coadvisor_writes_launch_cosolver_action_e2e() -> None:
         )
 
     _run_communication_mcp_contract_tests()
+    port_env = os.getenv("SCIENCEHANDS_E2E_PORT")
     run_test(
         repo=os.getenv("REPO", "NLR-Theseus/discoverybench_assistant_polling_testing"),
         server_image=os.getenv("SCIENCEHANDS_AGENT_SERVER_IMAGE", ""),
-        port=int(os.getenv("SCIENCEHANDS_E2E_PORT", "8010")),
+        port=int(port_env) if port_env else None,
         timeout_s=int(os.getenv("SCIENCEHANDS_E2E_TIMEOUT", "120")),
     )

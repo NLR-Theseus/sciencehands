@@ -151,6 +151,8 @@ def _wait_for_status(
                     elapsed = int(time.time() - start)
                     print(f"  [{elapsed}s] status: {current} — {data.get('detail', '')}")
                     last_status = current
+                if current == "crashed":
+                    return data
                 if current in target_statuses:
                     return data
             except (json.JSONDecodeError, OSError):
@@ -262,12 +264,15 @@ def run_test(repo: str, timeout_s: int, monkeypatch: pytest.MonkeyPatch) -> None
         # --- 4/5. Wait for the coadvisor to call list_available_roles and finish its turn ---
         print(f"\n[test] waiting for the coadvisor's turn to complete (timeout={timeout_s}s)...")
         status = _wait_for_status(
-            ws_dir, target_statuses=["idle", "running", "waiting"], timeout_s=timeout_s
+            ws_dir, target_statuses=["idle", "waiting"], timeout_s=timeout_s
         )
         if status is None:
             status_file = Path(ws_dir) / "status.json"
             detail = f" (last status.json: {status_file.read_text()})" if status_file.exists() else ""
-            pytest.fail(f"runner did not reach a valid status within {timeout_s}s{detail}")
+            pytest.fail(f"runner did not complete turn within {timeout_s}s{detail}")
+        assert status.get("status") != "crashed", (
+            f"runner crashed before completing turn: {status.get('detail', '')}"
+        )
         print(f"  runner reached status: {status['status']} ✅")
 
         print(f"\n[test] waiting for '{CFD_MARKER_IDENTITY}' in _agent_steps.log (timeout={timeout_s}s)...")

@@ -84,14 +84,17 @@ def test_join_checks_the_key_copies_it_privately_and_writes_the_settings(tmp_pat
     settings_file.write_text("SCIENCEHANDS_GH_APP_INSTALLATION_ID='999'\nLLM_MODEL='m'\n")
     get = _app()
 
+    said = []
     joined = share.run_join(str(shared), key, settings_file=settings_file, get=get,
-                            say=lambda m: None)
+                            say=said.append)
 
     assert get.seen == ["https://github.nlr.gov/api/v3/app"]
     assert joined.key_path == settings_file.parent / key.name
     assert joined.key_path.read_text() == PEM
     assert stat.S_IMODE(joined.key_path.stat().st_mode) == 0o600
-    assert key.exists()  # the original is left for the user to delete
+    assert key.read_text() == PEM
+    assert any("original team env file is unchanged" in m for m in said)
+    assert any("own copy" in m and str(key) in m for m in said)
     saved = st.read_env_file(settings_file)
     assert saved == {
         "SCIENCEHANDS_GITHUB_HOST": "github.nlr.gov",

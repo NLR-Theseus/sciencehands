@@ -29,36 +29,20 @@ One team lead self-hosts the ScienceHands runtime on a server or laptop they tru
 
 ## Quickstart
 
-You need Docker, tmux, the GitHub CLI (`gh`), [uv](https://docs.astral.sh/uv/), and an LLM
-provider. The full walkthrough, with what each step does, is
-[Getting started](https://nlr-theseus.github.io/sciencehands/getting-started/)
-([`docs/getting-started.md`](docs/getting-started.md) in this repository).
+With Git, Docker, tmux, [uv](https://docs.astral.sh/uv/), an LLM provider, and `gh`
+logged in to your target repository's host, run the guided installer in a terminal.
+Once the installer is public on `main`, use:
 
 ```bash
-# Install
-git clone --recurse-submodules https://github.com/NLR-Theseus/sciencehands.git
-cd sciencehands
-uv sync --locked --extra proxy
-
-# LiteLLM proxy: add your provider and a master_key to config.yaml, then leave it running.
-cp litellm/example.config.yaml litellm/config.yaml
-.venv/bin/litellm --config litellm/config.yaml
-
-# In another terminal, from the repository root
-source .venv/bin/activate
-
-# A GitHub App for the agents (or `github-app join` your team's)
-sciencehands github-app create
-
-# Turn on Discussions in the repo, then set up the Team Renderer App
-sciencehands github-app create --renderer --repo OWNER/REPO
-
-# Write your settings and run the health checks
-sciencehands init --repo OWNER/REPO
-
-# Run the daemon, then mention @sciencehands in an issue
-sciencehands start --repo OWNER/REPO
+set -o pipefail
+curl -fsSL --proto '=https' --proto-redir '=https' \
+  https://raw.githubusercontent.com/NLR-Theseus/sciencehands/main/install.sh |
+  bash -s -- --repo OWNER/REPO
 ```
+
+The installer clones ScienceHands into `./sh`. Replace `OWNER/REPO` with the repository
+your agents will work on. For GitHub Enterprise Server, append `--host github.example.com`.
+See the [installation guide](docs/installation.md) for authenticated downloads and manual setup.
 
 ## Documentation and contributing
 

@@ -4,6 +4,62 @@ This page takes you from a fresh clone to the first agent reply on a GitHub issu
 You run ScienceHands on your own machine. It watches one repository and answers there as
 a GitHub App.
 
+**Guided setup:** Install the prerequisites below and run this in the directory
+where you want the new `sh/` checkout. `--repo` is the repository the agents
+will work on, **not** the repository the installer clones.
+
+Once the installer is public on `main`, download it without credentials using `curl`.
+Run it with Bash, not `sh`. Setup still uses your `gh` login for the target repository.
+
+```bash
+set -o pipefail
+curl -fsSL --proto '=https' --proto-redir '=https' \
+  https://raw.githubusercontent.com/NLR-Theseus/sciencehands/main/install.sh |
+  bash -s -- --repo OWNER/REPO
+```
+
+For an internal ScienceHands repository, use the authenticated download instead:
+
+```bash
+set -o pipefail
+gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' \
+  repos/NLR-Theseus/sciencehands/contents/install.sh |
+  bash -s -- --repo OWNER/REPO
+```
+
+This uses your GitHub CLI login to download the installer, including when
+ScienceHands is internal. Run it in a terminal so you can answer the prompts.
+It refuses to overwrite an existing `sh/`. If you've already cloned ScienceHands,
+skip the download and run the checkout's installer:
+
+```bash
+./install.sh --repo OWNER/REPO
+```
+
+Add `--org YOUR_ORG` to create Apps under an organization instead of your personal account.
+For GitHub Enterprise Server, log in to that host and append `--host github.example.com`
+to either installer command above. From an existing checkout, the equivalent is:
+
+```bash
+gh auth login --hostname github.example.com
+./install.sh --host github.example.com --repo OWNER/REPO
+```
+
+Use an App installed on that same host. Have your self-hosted Actions runner label
+ready for `init` and use an Enterprise-capable agent-server image (see
+[GitHub Enterprise Server](github-app.md#github-enterprise-server)).
+The installer checks Discussions using your active `gh` login. If they're off and you
+have admin access, it asks before enabling them; if they're already on, it changes nothing.
+After installing dependencies, choose **existing** (the default) to reuse a running proxy.
+Enter its config file path to save `SCIENCEHANDS_LITELLM_CONFIG` for `init` and `doctor`,
+or press Enter to leave the setting unchanged if you don't have the file. This does
+not start a proxy or change its endpoint; `LLM_BASE_URL` is configured in `init`.
+Choose **new** to prepare a local config from the example if needed, review it, and
+launch the proxy in tmux. The installer then walks you through App setup and `init`,
+and offers to start the daemon.
+Provider configuration, browser approvals, and merging the setup PR remain yours.
+To run the steps individually, follow the guide below.
+
 ## 1. What you need
 
 - **Docker**, [installed](https://docs.docker.com/get-started/get-docker/) and running. Agent sessions run in containers.
@@ -125,13 +181,27 @@ See [Set up the GitHub App](github-app.md) for full details, required permission
 
 ## 5. Prepare the repository (1-click)
 
-In your repository's **Settings**, you must **Turn on Discussions** (General → Features → Discussions). `sciencehands start` refuses to run while Discussions are off. Once the ScienceHands Team discussion appears, you can optionally pin it yourself (**Pin discussion** on its page).
+Enable **Settings → General → Features → Discussions**, or run
+`gh repo edit OWNER/REPO --enable-discussions` as a repository administrator.
+`sciencehands start` refuses to run while Discussions are off. Once the ScienceHands Team discussion appears, you can optionally pin it yourself (**Pin discussion** on its page).
 
 ??? note "Protect the default branch"
 
     Create a branch ruleset (Rules → Rulesets) that requires pull requests. Use a ruleset rather than a classic branch-protection rule so the Team Renderer App can bypass it.
 
-??? note "Create the Team Renderer App (skip if `join` already configured your team's renderer app)"
+??? note "Reuse or create the Team Renderer App"
+
+    To reuse an existing renderer, answer **No** to creating a new one. If its
+    installation already covers your repo, leave the installation ID blank. If the
+    installation covers only selected repos and yours isn't included, enter the
+    **installation ID** from the renderer's **Configure** URL (not the App ID).
+    The installer asks before granting that installation access to the named repo.
+    If your account can't grant access, ask the installation owner to add the repo.
+    If the App exists but isn't installed on the account yet, install the existing App
+    through GitHub instead. Separately, make sure the repo can access the
+    `TEAM_RENDER_APP_ID` and `TEAM_RENDER_APP_PRIVATE_KEY` Actions secrets.
+
+    To create a new renderer instead:
 
     ```bash
     sciencehands github-app create --renderer --repo OWNER/REPO

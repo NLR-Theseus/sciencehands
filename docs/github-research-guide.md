@@ -1,4 +1,4 @@
-# GitHub Research Guide
+# Running a research project
 
 When starting out on a new research project, the two questions the human team should first discuss amongst themselves are:
 

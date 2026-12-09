@@ -164,7 +164,7 @@ not allow the action.
   which refuse to push directly to the default branch. Setup can add the Team
   Renderer App to applicable ruleset bypass lists for generated roster commits.
   It preserves any existing bypass actors. See
-  [Bring your own GitHub App](github-app.md#the-team-renderer-app).
+  [The Team Renderer App](github-app.md#the-team-renderer-app).
 - **Keep the agent App non-admin:** For ruleset setup, the daemon prefers the
   host provisioning token (`SCIENCEHANDS_TEAM_RENDER_PROVISION_TOKEN`) and can
   fall back to its App token. Keep the provisioning token out of `secrets.env`:

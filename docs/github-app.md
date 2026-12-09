@@ -1,18 +1,23 @@
-# Bring your own GitHub App
+# Set up the GitHub App
 
-ScienceHands acts on GitHub as a **GitHub App**. A self-hosted daemon polls your repositories and the agents comment, push branches and open pull requests as `<your-app>[bot]`. Two ways to get
-one:
+ScienceHands acts on GitHub as a **GitHub App**. A self-hosted daemon polls your repositories, and the agents comment, push branches and open pull requests as `<your-app>[bot]`.
 
-- **Your team already has one:** [join it](#join-your-teams-app) with its settings and a
-  private key of your own. No App to create, no special GitHub role.
-- **Nobody does yet:** [create one](#create-the-app-with-one-command), create the App under the account that owns the repositories ScienceHands will work on. For organization repositories, use --org YOUR_ORG; for your own repositories, use your personal account.
+One App can serve every ScienceHands repository in an organization: it is created once,
+installed on each repository, and each team lead who runs ScienceHands gets their own
+private key. There are two ways to set up one:
+
+- **Your organization already has a ScienceHands App:** [join it](#join-your-organizations-app)
+  with its settings and a private key of your own. No App to create, no special GitHub role.
+- **It doesn't yet:** [create one](#create-the-app-with-one-command) under the account that
+  owns the repositories: your organization (`--org YOUR_ORG`), or your personal account for
+  your own repositories.
 
 An App is required. A personal access token is not supported: the agents would act as that
 person, under their name, and could not be told apart from them.
 
-## Join your team's App
+## Join your organization's App
 
-To run ScienceHands as your team's App you need two things from someone already set up:
+To run ScienceHands as your organization's App you need two things from someone already set up:
 the App's **settings**, which are not secret, and a **private key** made for you.
 
 **The person already set up:**
@@ -370,7 +375,7 @@ Replace `YOUR_ORG` and `REPO` below.
     [Ruleset bypass automation](#ruleset-bypass-automation).
 
 5. **If the teammate has not joined the App yet,** send them its settings and a private key
-   made for them ([Join your team's App](#join-your-teams-app)). They then run
+   made for them ([Join your organization's App](#join-your-organizations-app)). They then run
    `sciencehands github-app check --repo YOUR_ORG/REPO`.
 
 ## GitHub Enterprise Server

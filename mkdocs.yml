@@ -46,8 +46,8 @@ nav:
       - Installation: installation.md
   - Run ScienceHands (For team leads):
       - Running ScienceHands: app.md
-      - Bring your own GitHub App: github-app.md
-      - GitHub research guide: github-research-guide.md
+      - Set up the GitHub App: github-app.md
+      - Running a research project: github-research-guide.md
   - Science customization:
       - Agent teams & configuration: agent-team-harness.md
       - Tools & MCP servers: tools.md

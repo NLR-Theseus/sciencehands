@@ -6,7 +6,7 @@ a GitHub App.
 
 ## 1. What you need
 
-- **Docker**, installed and running. Agent sessions run in containers.
+- **Docker**, [installed](https://docs.docker.com/get-started/get-docker/) and running. Agent sessions run in containers.
 - **tmux**. Each agent session runs in its own tmux session.
   See [Installing tmux](https://github.com/tmux/tmux/wiki/installing).
 - **GitHub CLI** (`gh`), logged in with `gh auth login`.
@@ -19,7 +19,7 @@ a GitHub App.
 ## 2. Install ScienceHands
 
 Clone the repository with its submodules. They hold the Open Deep Research MCP server
-(`thes_mcp/third_party/odr`) and the contributed agent teams
+(`thes_mcp/third_party/odr`) and the community-contributed agent teams
 (`third_party/sciencehands-awesome-contrib`).
 
 ```bash
@@ -92,6 +92,20 @@ It listens on port 4000. If it fails with `Name or service not known`, add
     `sciencehands init` detects this setup and offers the matching proxy URL. With rootless
     Docker, use a proxy URL that both the host and containers can reach.
 
+??? note "Using a remote LiteLLM service instead"
+
+    You can skip the local proxy and use a LiteLLM proxy that someone else runs. In step 6,
+    give `sciencehands init` that service's URL, your API key for it, and a model as
+    `litellm_proxy/<name>`. The default roles ask for `gpt-5.4` and `gpt-5-mini` by name,
+    which a local proxy can alias to any model but a remote service can't. If it doesn't
+    serve those names, set your own models in the roles
+    ([Model and condenser settings](agent-team-harness.md#model-and-condenser-settings)).
+
+    The trade-off: ScienceHands gives this API key to every agent container, and anyone who
+    can trigger the agents can steer them. With a local proxy, that key works only against
+    the proxy on your machine. With a remote service, it is your own key and works from
+    anywhere, so use one you can revoke, ideally with a spending limit.
+
 
 ## 4. Get a GitHub App
 
@@ -102,12 +116,12 @@ ScienceHands acts on GitHub as a dedicated GitHub App (personal access tokens ar
   sciencehands github-app create --org YOUR_ORG   # or omit --org for your personal account
   ```
   Click **Create GitHub App** in the browser page that opens, then install the App on your repository using the printed link.
-- **Join your team's existing App:**
+- **Join your organization's existing App:**
   ```bash
   sciencehands github-app join team-app.env --key ~/Downloads/<app>.<date>.private-key.pem
   ```
 
-See [Bring your own GitHub App](github-app.md) for full details, required permissions, and manual registration.
+See [Set up the GitHub App](github-app.md) for full details, required permissions, and manual registration.
 
 ## 5. Prepare the repository (1-click)
 
@@ -176,8 +190,8 @@ No reply? Run `sciencehands doctor --repo OWNER/REPO` and check the daemon's ter
 ## Next steps
 
 - **Day-to-day operations** (`status`, `pause`, `stop`, `resume`, `reset-repo`, and `start` options): see [Running the app](app.md).
-- **GitHub research guide**: Tips for using ScienceHands for a research project: see [GitHub research guide](github-research-guide.md)
-- **Select a custom contributed team** (such as `SH_CFD_TEAM_0`): see [Changing the selected team](agent-team-harness.md#changing-the-selected-team).
+- **Running a research project**: Tips for using ScienceHands for a research project: see [Running a research project](github-research-guide.md)
+- **Select a custom contributed team**: see [Changing the selected team](agent-team-harness.md#changing-the-selected-team).
 - **GitHub Enterprise Server**: see [GitHub Enterprise Server](github-app.md#github-enterprise-server) for `SCIENCEHANDS_GITHUB_HOST` and self-hosted runner labels (`SCIENCEHANDS_TEAM_RUNS_ON`).
 - **Custom agent-server images**: see [Agent-server image](app.md#agent-server-image).
 - **Optional integrations** (Tavily web search for Open Deep Research, HPC via Superfacility API): see [Open Deep Research](tools.md#open-deep-research) and [HPC setup](tools.md#setup-and-auth).

@@ -22,6 +22,15 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "sciencehands" / "app" / "base_runner.py"
 DEFAULT_DOCKER_LLM_BASE_URL = "http://host.docker.internal:4000/v1"
+# Dedicated sandbox repo + open test issue for live GitHub integration tests.
+# Override via SCIENCEHANDS_LIVE_GH_REPO / SCIENCEHANDS_LIVE_GH_ISSUE.
+DEFAULT_LIVE_GH_REPO = "NLR-Theseus/sciencehands-github-integration-tests"
+DEFAULT_LIVE_GH_ISSUE = "1"
+_LIVE_ENV_DEFAULTS = {
+    "SCIENCEHANDS_LIVE_GH_REPO": DEFAULT_LIVE_GH_REPO,
+    "SCIENCEHANDS_LIVE_GH_ISSUE": DEFAULT_LIVE_GH_ISSUE,
+    "REPO": DEFAULT_LIVE_GH_REPO,
+}
 
 
 def validate_llm_base_url(value: str) -> str:
@@ -70,6 +79,9 @@ def temporary_environment(**values: str | None):
 def require_live_environment(
     names: tuple[str, ...], *, executables: tuple[str, ...] = ("docker", "tmux")
 ) -> None:
+    for name in names:
+        if name in _LIVE_ENV_DEFAULTS and not os.environ.get(name):
+            os.environ[name] = _LIVE_ENV_DEFAULTS[name]
     missing = [name for name in names if not os.environ.get(name)]
     if missing:
         pytest.skip("Live test requires: " + ", ".join(missing))

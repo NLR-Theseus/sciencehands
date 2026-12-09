@@ -8,8 +8,25 @@ import subprocess
 import uuid
 
 import pytest
+import requests
 
 from sciencehands.app.gh_app_auth import InstallationTokenManager
+from tests.live_support import DEFAULT_LIVE_GH_REPO
+
+
+def _revoke_installation_token(token: str) -> None:
+    response = requests.delete(
+        "https://api.github.com/installation/token",
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        },
+        timeout=20,
+        allow_redirects=False,
+    )
+    if response.status_code not in (204, 401):
+        raise RuntimeError(f"Token revocation failed (HTTP {response.status_code})")
 
 
 pytestmark = [pytest.mark.integration, pytest.mark.docker, pytest.mark.network]
@@ -100,10 +117,10 @@ with tempfile.TemporaryDirectory(prefix="gh-rotation-live-") as directory:
 
 def test_live_container_git_and_gh_survive_app_token_rotation():
     # 1. Require explicit live targets; ordinary test runs must not mint GitHub credentials.
-    repo = os.getenv("SCIENCEHANDS_LIVE_GH_REPO")
+    repo = os.getenv("SCIENCEHANDS_LIVE_GH_REPO", DEFAULT_LIVE_GH_REPO)
     image = os.getenv("SCIENCEHANDS_AGENT_SERVER_IMAGE")
-    if not repo or not image:
-        pytest.skip("Set SCIENCEHANDS_LIVE_GH_REPO and SCIENCEHANDS_AGENT_SERVER_IMAGE")
+    if not image:
+        pytest.skip("Set SCIENCEHANDS_AGENT_SERVER_IMAGE")
     manager = InstallationTokenManager.from_env(repo=repo)
     if manager is None:
         pytest.skip("GitHub App credentials are required")
@@ -115,7 +132,7 @@ def test_live_container_git_and_gh_survive_app_token_rotation():
         capture_output=True, text=True, timeout=90,
     )
     assert preflight.returncode == 0, "Image preflight failed: " + preflight.stderr[-2000:]
-    from tests.github.reproduce_token_refresh import revoke
+    revoke = _revoke_installation_token
 
     tokens = []
     name = "sciencehands-gh-rotation-" + uuid.uuid4().hex

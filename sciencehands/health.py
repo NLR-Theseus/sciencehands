@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,7 +57,12 @@ class Result:
     detail: str
 
     def line(self) -> str:
-        return f"  {_TAGS[self.status]} {self.name}: {self.detail}"
+        text = f"  {_TAGS[self.status]} {self.name}: {self.detail}"
+        if self.status != ERROR:
+            return text
+        if sys.stdout.isatty() and not os.getenv("NO_COLOR"):
+            text = f"\x1b[31m{text}\x1b[0m"
+        return f"\n{text}\n"
 
 
 Run = Callable[..., subprocess.CompletedProcess]
@@ -292,6 +298,42 @@ def hpc_argv() -> List[str]:
     ]
 
 
+def installed_team_models(package: Path) -> List[str]:
+    """Read model overrides from the installed configs, not the proxy catalog."""
+    manifest = package / "_active_team.json"
+    active = json.loads(manifest.read_text()) if manifest.exists() else {}
+    if not isinstance(active, dict):
+        raise ValueError(f"{manifest}: expected an object")
+    configs = package / "agents" / "config"
+    models = []
+
+    def collect(section: dict, path: Path) -> None:
+        if not isinstance(section, dict):
+            raise ValueError(f"{path}: expected a model configuration mapping")
+        for key in ("model", "condenser_model"):
+            if key in section:
+                model = section[key]
+                if not isinstance(model, str) or not model.strip() or model != model.strip():
+                    raise ValueError(f"{path}: invalid {key}")
+                models.append(model)
+
+    for role in ("coadvisor", "cosolver", "swe-agent"):
+        filename = active["role_config"] if role == active.get("role") else "default.yaml"
+        path = configs / role / filename
+        cfg = yaml.safe_load(path.read_text())
+        if not isinstance(cfg, dict):
+            raise ValueError(f"{path}: expected a role configuration mapping")
+        for profile in ("default", "default_no_docker"):
+            collect(cfg.get(profile, {}), path)
+        for child in cfg.get(f"{role}_subagents", []):
+            collect(child, path)
+        if role == active.get("role"):
+            for identity in active["installed_identities"]:
+                identity_path = configs / role / f"{identity}.yaml"
+                collect(yaml.safe_load(identity_path.read_text()), identity_path)
+    return models
+
+
 def _probe_with_credentials(
     image_ref: str,
     mounts: Sequence[str],
@@ -299,6 +341,7 @@ def _probe_with_credentials(
     copies: Sequence[tuple[Path, str]],
     *,
     run: Run,
+    timeout: int = PROBE_TIMEOUT_S,
 ) -> tuple[subprocess.CompletedProcess, Optional[str]]:
     """Run the probe in a container holding copies of the HPC credentials.
 
@@ -338,7 +381,7 @@ def _probe_with_credentials(
         argv += [container_id, PROBE_PYTHON, "-"]
         done = run(
             argv, input=Path(health_probe.__file__).read_text(),
-            capture_output=True, text=True, timeout=PROBE_TIMEOUT_S,
+            capture_output=True, text=True, timeout=timeout,
             env={**os.environ, **probe_env},
         )
         return done, copy_error
@@ -375,7 +418,16 @@ def in_container(
 
     probe_env = {k: env[k] for k in PROBE_ENV if env.get(k)}
     probe_env.setdefault("LLM_CONDENSER_MODEL", env.get("LLM_MODEL", ""))
-    probe_env[health_probe.SPEC_ENV] = json.dumps({"llm": True, "mcp": servers})
+    models = [probe_env.get("LLM_MODEL", "")]
+    if probe_env.get("LLM_CONDENSER_MODEL"):
+        models.append(probe_env["LLM_CONDENSER_MODEL"])
+    try:
+        models.extend(installed_team_models(paths.PACKAGE_ROOT))
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError) as e:
+        results.append(Result("Installed team models", ERROR, str(e)))
+    models = list(dict.fromkeys(m.removeprefix(health_probe.LITELLM_PREFIX) for m in models))
+    timeout = PROBE_TIMEOUT_S + (len(models) - 1) * health_probe.LLM_TIMEOUT_S
+    probe_env[health_probe.SPEC_ENV] = json.dumps({"llm": True, "models": models, "mcp": servers})
     argv = ["docker", "run", "--rm", "-i", "--entrypoint", PROBE_PYTHON]
     for key in probe_env:
         argv += ["-e", key]
@@ -387,7 +439,7 @@ def in_container(
     try:
         if copies:
             done, copy_error = _probe_with_credentials(
-                image_ref, mounts, probe_env, copies, run=run
+                image_ref, mounts, probe_env, copies, run=run, timeout=timeout
             )
         else:
             done = run(
@@ -395,7 +447,7 @@ def in_container(
                 input=Path(health_probe.__file__).read_text(),
                 capture_output=True,
                 text=True,
-                timeout=PROBE_TIMEOUT_S,
+                timeout=timeout,
                 env={**os.environ, **probe_env},
             )
     except subprocess.TimeoutExpired as e:

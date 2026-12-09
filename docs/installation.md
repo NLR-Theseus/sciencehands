@@ -225,6 +225,12 @@ API key. `init` writes your host settings and `secrets.env`, installs the defaul
 (`SH_DEFAULT_TEAM_1`), and runs health checks against GitHub, Docker, LiteLLM, and the
 MCP servers.
 
+Failed health checks appear between blank lines and in red in interactive terminals.
+Set `NO_COLOR=1` to disable color.
+
+The LLM check sends one small completion from the agent container for each distinct
+model and condenser used by the installed team, including identity and sub-agent
+overrides, as well as the global model. These requests may incur provider charges.
 To re-run the health checks later without changing settings, use
 `sciencehands doctor --repo OWNER/REPO`. See
 [Settings and `sciencehands start`](app.md#settings-and-sciencehands-start) for how the

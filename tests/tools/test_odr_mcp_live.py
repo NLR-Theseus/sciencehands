@@ -1,43 +1,50 @@
 """Live Docker agent -> ODR MCP -> LiteLLM accounting test.
 
 Run from the checkout root after rebuilding the image:
-    SCIENCEHANDS_AGENT_SERVER_IMAGE=<image> .venv/bin/python \
-        tests/agents/odr_mcp_tool_integration.py
+
+    SCIENCEHANDS_AGENT_SERVER_IMAGE=<image> .venv/bin/python -m pytest \
+        tests/tools/test_odr_mcp_live.py --run-integration -s
 
 Requires Docker and a host LiteLLM proxy. Reads LLM_API_KEY and optional
 CORPORATE_SSL_PATH from the environment or checkout secrets.env. This incurs
 real model usage. Only ODR is enabled; research concurrency and iterations are
 bounded, and web search is disabled to keep the accounting probe small.
---base-url overrides LLM_BASE_URL; both accept HTTP(S) gateway-IP URLs.
+ODR_MCP_TEST_BASE_URL overrides LLM_BASE_URL (default:
+http://host.docker.internal:4000/v1); both accept HTTP(S) gateway-IP URLs.
+ODR_MCP_TEST_OUTPUT_DIR retains accounting artifacts (default: pytest tmp_path).
 """
 
 from __future__ import annotations
 
-import argparse
 import json
-import logging
 import math
 import os
 import shlex
 import subprocess
-from datetime import datetime
-from collections.abc import Mapping
 from pathlib import Path
-from tempfile import TemporaryDirectory
-from urllib.parse import urlsplit
 
+import pytest
 import yaml
 from dotenv import dotenv_values
-from openhands.sdk import LLM, Conversation
-from openhands.sdk.event import ObservationEvent
-from openhands.workspace import DockerWorkspace
-from pydantic import SecretStr
 
-from sciencehands.agents import ScienceHandsAgent
+from sciencehands import settings
 from sciencehands.app.base_runner import _log_token_usage
 from sciencehands.odr_usage import ODRToolObservation, ODRUsage, _price_usage
+from tests.live_support import (
+    ROOT,
+    configured_llm_base_url,
+    require_live_environment,
+    restore_tmp_path_ownership,
+)
 
-ROOT = Path(__file__).resolve().parents[2]
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.docker,
+    pytest.mark.network,
+    pytest.mark.llm,
+    pytest.mark.slow,
+]
+
 ODR_ROOT = "/tmp/sciencehands/thes_mcp/third_party/odr"
 TOKEN_FIELDS = (
     "prompt_tokens",
@@ -57,7 +64,9 @@ QUERY = (
 )
 
 
-def verify_accounting(conversation, workspace: DockerWorkspace, output: Path) -> None:
+def verify_accounting(conversation, workspace, output: Path) -> None:
+    from openhands.sdk.event import ObservationEvent
+
     observations = [
         event.observation
         for event in conversation.state.events
@@ -146,74 +155,39 @@ def verify_accounting(conversation, workspace: DockerWorkspace, output: Path) ->
     print(json.dumps(summary, indent=2))
 
 
-def _llm_base_url(value: str) -> str:
-    try:
-        parsed = urlsplit(value)
-        valid = parsed.scheme in {"http", "https"} and parsed.hostname and (
-            parsed.port is None or parsed.port > 0
-        )
-    except ValueError as exc:
-        raise argparse.ArgumentTypeError(f"Invalid LiteLLM URL: {exc}") from exc
-    if not valid:
-        raise argparse.ArgumentTypeError("LiteLLM URL must be an absolute HTTP(S) URL")
-    return value.rstrip("/")
+def test_odr_mcp_accounting_in_docker(tmp_path: Path) -> None:
+    from openhands.sdk import LLM, Conversation
+    from openhands.workspace import DockerWorkspace
+    from pydantic import SecretStr
 
+    from sciencehands.agents import ScienceHandsAgent
 
-def _parse_args(
-    parser: argparse.ArgumentParser,
-    argv: list[str] | None = None,
-    environ: Mapping[str, str] | None = None,
-) -> argparse.Namespace:
-    environ = os.environ if environ is None else environ
-    parser.add_argument("--agent-role", choices=["cosolver"], default="cosolver")
-    parser.add_argument("--llm", default="litellm_proxy/gpt-5-mini")
-    parser.add_argument(
-        "--image", default=environ.get("SCIENCEHANDS_AGENT_SERVER_IMAGE"),
+    require_live_environment((), executables=("docker",))
+    image = os.environ.get(
+        "SCIENCEHANDS_AGENT_SERVER_IMAGE", settings.DEFAULT_AGENT_SERVER_IMAGE
     )
-    parser.add_argument(
-        "--base-url",
-        default=environ.get("LLM_BASE_URL", "http://host.docker.internal:4000/v1"),
-        type=_llm_base_url,
-        help="LiteLLM URL reachable from inside Docker.",
-    )
-    parser.add_argument(
-        "--project-root", type=Path,
-        default=ROOT / "logs" / f"odr-live-{datetime.now():%Y%m%d_%H%M%S}",
-        help="Host directory for accounting evidence.",
-    )
-    parser.add_argument("--dry-run", action="store_true")
-    args = parser.parse_args(argv)
-    if not args.image:
-        parser.error("Set --image or SCIENCEHANDS_AGENT_SERVER_IMAGE to the rebuilt image")
-    return args
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    args = _parse_args(parser)
     secrets = dotenv_values(ROOT / "secrets.env")
     api_key = os.environ.get("LLM_API_KEY") or secrets.get("LLM_API_KEY")
     if not api_key:
-        parser.error("LLM_API_KEY is required in the environment or checkout secrets.env")
-    output = args.project_root.expanduser().resolve()
-    output.mkdir(parents=True, exist_ok=True)
-    logging.basicConfig(
-        level=logging.INFO,
-        handlers=[
-            logging.FileHandler(output / "test.log"),
-            logging.StreamHandler(),
-        ],
+        pytest.skip("LLM_API_KEY is required in the environment or checkout secrets.env")
+    llm_model = os.environ.get("ODR_MCP_TEST_MODEL") or os.environ.get(
+        "LLM_MODEL", "litellm_proxy/gpt-5-mini"
     )
+    base_url = configured_llm_base_url(os.environ, override_var="ODR_MCP_TEST_BASE_URL")
+    output = Path(os.environ.get("ODR_MCP_TEST_OUTPUT_DIR") or tmp_path).expanduser().resolve()
+    output.mkdir(parents=True, exist_ok=True)
+
     image_info = json.loads(subprocess.check_output(
-        ["docker", "image", "inspect", args.image], text=True,
+        ["docker", "image", "inspect", image], text=True,
     ))[0]
-    print(f"Testing image {args.image} ({image_info['Id']})")
+    print(f"Testing image {image} ({image_info['Id']})")
+
     config = yaml.safe_load(
         (ROOT / "sciencehands/agents/config/cosolver/default.yaml").read_text()
     )
     profile = config["default"]
     profile.update(
-        model=args.llm, condenser_model=args.llm, openhands_tools=[],
+        model=llm_model, condenser_model=llm_model, openhands_tools=[],
         mcpServers={"odr": config["odr_docker"]},
     )
     config["cosolver_subagents"] = []
@@ -226,25 +200,27 @@ def main() -> None:
         odr_env["CORPORATE_SSL_PATH"] = "/run/odr-corporate-ca.pem"
     profile["mcpServers"]["odr"]["env"] = odr_env
     llm = LLM(
-        model=args.llm, api_key=SecretStr(api_key), base_url=args.base_url,
+        model=llm_model, api_key=SecretStr(api_key), base_url=base_url,
         stream=False, num_retries=1, timeout=120, max_output_tokens=4096,
     )
     builder = ScienceHandsAgent(
-        role=args.agent_role, execution_environment="default", agent_config=config,
+        role="cosolver", execution_environment="default", agent_config=config,
         project_root="/workspace", docker_volume="/tmp/sciencehands/sciencehands",
     )
     agent = builder.create(llm)
-    with TemporaryDirectory(prefix="odr-live-") as scratch:
-        odr_config = yaml.safe_load(
-            (ROOT / "thes_mcp/third_party/odr/config.yaml").read_text()
-        )
-        odr_config.update(search_api="none", allow_clarification=False)
-        config_path = Path(scratch) / "config.yaml"
-        config_path.write_text(yaml.safe_dump(odr_config), encoding="utf-8")
-        config_path.chmod(0o644)
-        volumes.append(f"{config_path}:{ODR_ROOT}/config.yaml:ro")
+
+    odr_config = yaml.safe_load(
+        (ROOT / "thes_mcp/third_party/odr/config.yaml").read_text()
+    )
+    odr_config.update(search_api="none", allow_clarification=False)
+    config_path = tmp_path / "odr-config.yaml"
+    config_path.write_text(yaml.safe_dump(odr_config), encoding="utf-8")
+    config_path.chmod(0o644)
+    volumes.append(f"{config_path}:{ODR_ROOT}/config.yaml:ro")
+
+    try:
         with DockerWorkspace(
-            server_image=args.image, working_dir="/workspace",
+            server_image=image, working_dir="/workspace",
             platform=f"linux/{image_info['Architecture']}",
             volumes=volumes, forward_env=[], detach_logs=True, read_timeout=1200,
         ) as workspace:
@@ -253,15 +229,10 @@ def main() -> None:
                 max_iteration_per_run=5,
             )
             try:
-                if args.dry_run:
-                    print("Dry run: Docker conversation created; no LLM calls made.")
-                    return
                 conversation.send_message(QUERY)
                 conversation.run()
                 verify_accounting(conversation, workspace, output)
             finally:
                 conversation.close()
-
-
-if __name__ == "__main__":
-    main()
+    finally:
+        restore_tmp_path_ownership(tmp_path, image=image)

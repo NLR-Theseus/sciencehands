@@ -25,8 +25,14 @@ from sciencehands.common import load_yaml
 
 pytestmark = [pytest.mark.integration, pytest.mark.network, pytest.mark.llm]
 
-COADVISOR_MODEL = "litellm_proxy/gpt-5.4"
-OTHER_AGENT_MODEL = "litellm_proxy/gpt-5-mini"
+COADVISOR_MODEL = os.getenv(
+    "SCIENCEHANDS_LIVE_COADVISOR_MODEL",
+    os.getenv("LLM_MODEL", "litellm_proxy/gpt-5-mini"),
+)
+OTHER_AGENT_MODEL = os.getenv(
+    "SCIENCEHANDS_LIVE_OTHER_MODEL",
+    os.getenv("LLM_MODEL", "litellm_proxy/gpt-5-mini"),
+)
 CONFIG_ROOT = (
     Path(__file__).resolve().parents[2]
     / "sciencehands"
@@ -47,7 +53,7 @@ def _live_template_llm() -> LLM:
             host = f"{host}:{parsed_base_url.port}"
         base_url = urlunsplit(parsed_base_url._replace(netloc=host))
     return LLM(
-        model="litellm_proxy/gpt-5-mini",
+        model=OTHER_AGENT_MODEL,
         api_key=SecretStr(api_key),
         base_url=base_url,
         usage_id="live-heterogeneous-test",

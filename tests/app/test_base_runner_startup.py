@@ -1,7 +1,6 @@
-#!/usr/bin/env python3
 """
 E2E Test: Poller trigger → runner startup in tmux.
- 
+
 This test exercises the real dispatch path:
   1. Creates a Trigger (simulating what the poller produces)
   2. Builds the runner command via _build_runner_command (same as app.py)
@@ -12,22 +11,21 @@ This test exercises the real dispatch path:
      - status.json was written with "running" or "idle"
      - The workspace directory has the expected structure (inbox/, outbox/, trigger file)
   6. Cleans up the tmux session
- 
+
 This is a host-level test (not containerized itself) — it spawns tmux + Docker
 just like the real poller does.
- 
-Usage:
+
+Run:
     export GH_TOKEN=ghp_...
     export LLM_API_KEY=sk-...
- 
-    python test_base_runner_startup.py \
-        --repo NLR-Theseus/discoverybench_assistant_polling_testing \
-        [--timeout 180]
+    export REPO=NLR-Theseus/discoverybench_assistant_polling_testing  # optional
+    export SCIENCEHANDS_E2E_TIMEOUT=180  # optional
+
+    pytest tests/app/test_base_runner_startup.py --run-integration -s
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import shutil
@@ -38,9 +36,7 @@ from typing import Optional
 
 import pytest
 
-# Add repository root to path
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-# sys.path.insert(0, str(PROJECT_ROOT))
 
 
 from sciencehands.app.data_models import AgentRole, SessionStatus, Trigger
@@ -128,20 +124,14 @@ def _wait_for_status(
 # ---------------------------------------------------------------------------
 # Test
 # ---------------------------------------------------------------------------
-def run_test(role: str, repo: str, timeout_s: int) -> bool:
-    """
-    Run the E2E test. Returns True if passed, False if failed.
-    """
+def run_test(role: str, repo: str, timeout_s: int) -> None:
+    """Run the E2E test."""
     # --- Validate environment ---
     for var in ("GH_TOKEN", "LLM_API_KEY"):
-        if not os.environ.get(var):
-            print(f"FAIL: {var} not set")
-            return False
+        assert os.environ.get(var), f"{var} not set"
 
     runner_script = str(PROJECT_ROOT / "sciencehands" / "app" / "base_runner.py")
-    if not Path(runner_script).exists():
-        print(f"FAIL: runner script not found at {runner_script}")
-        return False
+    assert Path(runner_script).exists(), f"runner script not found at {runner_script}"
 
     # --- Create a test session + trigger ---
     session_id = f"{TEST_SESSION_PREFIX}{int(time.time())}"
@@ -176,9 +166,7 @@ def run_test(role: str, repo: str, timeout_s: int) -> bool:
 
     # --- Verify workspace structure before launch ---
     trigger_file = Path(ws_dir) / "initial_trigger.json"
-    if not trigger_file.exists():
-        print(f"FAIL: trigger file not written at {trigger_file}")
-        return False
+    assert trigger_file.exists(), f"trigger file not written at {trigger_file}"
     print(f"  trigger file: {trigger_file} ✅")
 
     # --- Create a temporary session registry ---
@@ -194,118 +182,99 @@ def run_test(role: str, repo: str, timeout_s: int) -> bool:
 
     # --- Start the tmux session (same as production) ---
     print("[test] Starting tmux session via SessionManager...")
-    try:
-        session_mgr.start_session(session, runner_cmd)
-    except Exception as e:
-        print(f"FAIL: start_session raised: {e}")
-        return False
+    session_mgr.start_session(session, runner_cmd)
 
     tmux_name = session.tmux_session_name
     print(f"  tmux session: {tmux_name}")
     print(f"  debug: tmux attach -t {tmux_name}")
 
-    # --- Verify tmux session is alive ---
-    time.sleep(2)
-    if not tmux_session_exists(tmux_name):
-        print("FAIL: tmux session did not start")
-        # Dump launch.sh for debugging
-        launcher = Path(ws_dir) / "launch.sh"
-        if launcher.exists():
-            print(f"  launch.sh contents:\n{launcher.read_text()}")
-        return False
-    print(f"  tmux session alive ✅")
-
-    # --- Verify workspace directory structure ---
-    print("[test] Checking workspace structure...")
-    inbox_dir = Path(ws_dir) / "inbox"
-    outbox_dir = Path(ws_dir) / "outbox"
-
-    checks = [
-        (trigger_file, "initial_trigger.json"),
-        (Path(ws_dir) / "launch.sh", "launch.sh"),
-    ]
-    for path, label in checks:
-        if path.exists():
-            print(f"  {label} ✅")
-        else:
-            print(f"  {label} ❌ (not found)")
-
-    # inbox is created by the runner, might not exist yet
-    print(f"  inbox/ {'✅' if inbox_dir.exists() else '(not yet — runner creates it)'}")
-
-    # --- Wait for the runner to process the trigger ---
-    print(
-        f"\n[test] Waiting for runner to reach 'idle' status (timeout={timeout_s}s)..."
-    )
-    print("  (the runner clones the repo, launches Docker, runs the conversation)")
-
-    status = _wait_for_status(
-        ws_dir,
-        target_statuses=["idle", "running", "waiting"],
-        timeout_s=timeout_s,
-        poll_interval=5.0,
-    )
-
-    if status is None:
-        print(f"\nFAIL: Runner did not reach a valid status within {timeout_s}s")
-        status_file = Path(ws_dir) / "status.json"
-        if status_file.exists():
-            print(f"  Last status.json: {status_file.read_text()}")
-        else:
-            print("  status.json never created — runner may have crashed at startup")
+    try:
+        # --- Verify tmux session is alive ---
+        time.sleep(2)
+        if not tmux_session_exists(tmux_name):
             launcher = Path(ws_dir) / "launch.sh"
-            if launcher.exists():
-                print(f"\n  launch.sh:\n{launcher.read_text()}")
-        return False
+            detail = f"\nlaunch.sh:\n{launcher.read_text()}" if launcher.exists() else ""
+            pytest.fail(f"tmux session did not start{detail}")
+        print(f"  tmux session alive ✅")
 
-    print(f"\n[test] Runner reached status: {status['status']} ✅")
-    print(f"  detail: {status.get('detail', '')}")
+        # --- Verify workspace directory structure ---
+        print("[test] Checking workspace structure...")
+        inbox_dir = Path(ws_dir) / "inbox"
+        outbox_dir = Path(ws_dir) / "outbox"
 
-    # --- Verify outbox directory was created (by the runner's outbox bridge) ---
-    # Give it a moment — outbox is created after conversation starts
-    time.sleep(5)
-    if outbox_dir.exists():
-        outbox_files = list(outbox_dir.glob("*.json"))
-        print(f"  outbox/ ✅ ({len(outbox_files)} file(s))")
-    else:
-        print(f"  outbox/ (not yet created — may appear after first conversation turn)")
+        checks = [
+            (trigger_file, "initial_trigger.json"),
+            (Path(ws_dir) / "launch.sh", "launch.sh"),
+        ]
+        for path, label in checks:
+            if path.exists():
+                print(f"  {label} ✅")
+            else:
+                print(f"  {label} ❌ (not found)")
 
-    # --- Verify session registry was updated ---
-    registry._load()
-    registered = registry.sessions.get(session_id)
-    if registered:
-        print(f"  registry: session registered as {registered.status.value} ✅")
-    else:
-        print(f"  registry: session not found ❌")
+        # inbox is created by the runner, might not exist yet
+        print(f"  inbox/ {'✅' if inbox_dir.exists() else '(not yet — runner creates it)'}")
 
-    # --- Cleanup ---
-    print("\n[test] Cleaning up...")
-    if tmux_session_exists(tmux_name):
-        tmux_kill_session(tmux_name)
-        print(f"  killed tmux session {tmux_name}")
+        # --- Wait for the runner to process the trigger ---
+        print(
+            f"\n[test] Waiting for runner to reach 'idle' status (timeout={timeout_s}s)..."
+        )
+        print("  (the runner clones the repo, launches Docker, runs the conversation)")
 
-    # Clean up workspace
-    try:
-        shutil.rmtree(ws_dir)
-        print(f"  removed {ws_dir}")
-    except Exception as e:
-        print(f"  cleanup warning: {e}")
+        status = _wait_for_status(
+            ws_dir,
+            target_statuses=["idle", "running", "waiting"],
+            timeout_s=timeout_s,
+            poll_interval=5.0,
+        )
 
-    # Clean up registry
-    try:
-        registry_path.unlink(missing_ok=True)
-    except Exception:
-        pass
+        if status is None:
+            status_file = Path(ws_dir) / "status.json"
+            if status_file.exists():
+                detail = f"Last status.json: {status_file.read_text()}"
+            else:
+                launcher = Path(ws_dir) / "launch.sh"
+                detail = "status.json never created"
+                if launcher.exists():
+                    detail += f"\nlaunch.sh:\n{launcher.read_text()}"
+            pytest.fail(f"Runner did not reach a valid status within {timeout_s}s: {detail}")
 
-    print("\n" + "=" * 60)
-    print("PASS: Runner started via tmux, processed trigger, wrote status")
-    print("=" * 60)
-    return True
+        print(f"\n[test] Runner reached status: {status['status']} ✅")
+        print(f"  detail: {status.get('detail', '')}")
 
+        # --- Verify outbox directory was created (by the runner's outbox bridge) ---
+        # Give it a moment — outbox is created after conversation starts
+        time.sleep(5)
+        if outbox_dir.exists():
+            outbox_files = list(outbox_dir.glob("*.json"))
+            print(f"  outbox/ ✅ ({len(outbox_files)} file(s))")
+        else:
+            print(f"  outbox/ (not yet created — may appear after first conversation turn)")
 
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
+        # --- Verify session registry was updated ---
+        registry._load()
+        registered = registry.sessions.get(session_id)
+        if registered:
+            print(f"  registry: session registered as {registered.status.value} ✅")
+        else:
+            print(f"  registry: session not found ❌")
+    finally:
+        # --- Cleanup ---
+        print("\n[test] Cleaning up...")
+        if tmux_session_exists(tmux_name):
+            tmux_kill_session(tmux_name)
+            print(f"  killed tmux session {tmux_name}")
+
+        try:
+            shutil.rmtree(ws_dir)
+            print(f"  removed {ws_dir}")
+        except Exception as e:
+            print(f"  cleanup warning: {e}")
+
+        try:
+            registry_path.unlink(missing_ok=True)
+        except Exception:
+            pass
 
 
 @pytest.mark.integration
@@ -320,45 +289,4 @@ def test_base_runner_startup_e2e() -> None:
         pytest.skip("LLM_API_KEY is required for base runner startup integration test")
     repo = os.getenv("REPO", "NLR-Theseus/discoverybench_assistant_polling_testing")
     timeout = int(os.getenv("SCIENCEHANDS_E2E_TIMEOUT", "180"))
-    assert run_test(role="coadvisor", repo=repo, timeout_s=timeout)
-
-
-def main():
-    ap = argparse.ArgumentParser(
-        description="E2E Test: Poller trigger → runner startup in tmux"
-    )
-    ap.add_argument(
-        "--role",
-        type=str,
-        default="coadvisor",
-        help="Agent role to use for the test (default: coadvisor)",
-    )
-    ap.add_argument(
-        "--repo",
-        default=os.getenv(
-            "REPO", "NLR-Theseus/discoverybench_assistant_polling_testing"
-        ),
-    )
-    ap.add_argument(
-        "--timeout",
-        type=int,
-        default=180,
-        help="Max seconds to wait for runner to process trigger (default: 180)",
-    )
-    args = ap.parse_args()
-
-    print("=" * 60)
-    print("E2E Test: Poller trigger → runner startup")
-    print("=" * 60)
-    print(f"  Repo: {args.repo}")
-    print(f"  Timeout: {args.timeout}s")
-    print(f"  Runner: {PROJECT_ROOT / 'sciencehands' / 'app' / 'base_runner.py'}")
-    print(f"  Workspace: ~/.sciencehands_runs/{TEST_SESSION_PREFIX}*")
-    print()
-
-    passed = run_test(role=args.role, repo=args.repo, timeout_s=args.timeout)
-    sys.exit(0 if passed else 1)
-
-
-if __name__ == "__main__":
-    main()
+    run_test(role="coadvisor", repo=repo, timeout_s=timeout)

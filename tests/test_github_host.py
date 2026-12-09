@@ -204,10 +204,13 @@ def test_gh_wrapper_env_follows_the_host(monkeypatch):
 
     monkeypatch.setattr(ghmod, "run", fake_run)
     monkeypatch.setattr(ghmod, "load_github_token", lambda: "tok")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_stale_user_pat")
+    monkeypatch.setenv("GH_TOKEN", "ghp_stale_user_pat")
 
     ghmod.gh(["pr", "list"])
     assert seen["cmd"][:2] == ["gh", "pr"]
     assert seen["env"]["GH_TOKEN"] == "tok"
+    assert seen["env"]["GITHUB_TOKEN"] == "tok"
     assert "GH_HOST" not in seen["env"] and "GH_ENTERPRISE_TOKEN" not in seen["env"]
 
     monkeypatch.setenv("SCIENCEHANDS_GITHUB_HOST", "github.nlr.gov")
@@ -222,7 +225,7 @@ def test_gh_wrapper_env_follows_the_host(monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.network
-def test_concern_1_mcp_server_subprocess_reaches_configured_enterprise_host(
+def test_mcp_server_subprocess_reaches_configured_enterprise_host(
     monkeypatch, tmp_path,
 ):
     """Concern 1 (Real MCP server via OpenHands `create_mcp_tools` + local HTTP server):
@@ -305,7 +308,8 @@ def test_concern_1_mcp_server_subprocess_reaches_configured_enterprise_host(
         server.shutdown()
 
 
-def test_concern_2_submit_team_roster_passes_enterprise_host_and_token_to_real_gh(
+@pytest.mark.integration
+def test_submit_team_roster_passes_enterprise_host_and_token_to_real_gh(
     monkeypatch, tmp_path
 ):
     """Concern 2 (Real `git` + real `gh` CLI binary, no subprocess mocks):
@@ -389,7 +393,8 @@ def test_concern_2_submit_team_roster_passes_enterprise_host_and_token_to_real_g
     assert "please use `gh auth login`" not in res["message"], res["message"]
 
 
-def test_concern_3_gh_auth_login_if_needed_reads_rotating_token_file_with_real_gh(
+@pytest.mark.integration
+def test_gh_auth_login_if_needed_reads_rotating_token_file_with_real_gh(
     monkeypatch, tmp_path
 ):
     """Concern 3 (Real `gh` CLI binary, no subprocess mocks):

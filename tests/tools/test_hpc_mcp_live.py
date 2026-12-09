@@ -13,7 +13,7 @@ No Slurm job is submitted; only login-node commands run (``squeue``, ``module av
 Run with a secrets.env (``HPC_MCP_TEST_SECRETS``, default: checkout secrets.env), an
 initialized HPC overlay (``thes_mcp/third_party/hpc``), and a running LiteLLM proxy:
 
-    .venv/bin/python -m pytest tests/agents/hpc_mcp_tool_integration.py --run-integration -s
+    .venv/bin/python -m pytest tests/tools/test_hpc_mcp_live.py --run-integration -s
 
 SCIENCEHANDS_AGENT_SERVER_IMAGE selects the image (default: settings image).
 HPC_MCP_TEST_OUTPUT_DIR retains artifacts (default: pytest tmp_path).
@@ -39,7 +39,15 @@ from dotenv import dotenv_values
 from sciencehands import settings
 from sciencehands.app import base_runner
 from sciencehands.common import detect_platform, load_yaml
+from tests.live_support import require_live_environment, restore_tmp_path_ownership
 
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.docker,
+    pytest.mark.network,
+    pytest.mark.llm,
+    pytest.mark.slow,
+]
 
 ROLE = "cosolver"
 IDENTITY_CLASS = "computational_scientist_agent"
@@ -204,11 +212,6 @@ def conversation_deadline():
         signal.signal(signal.SIGALRM, previous)
 
 
-@pytest.mark.docker
-@pytest.mark.integration
-@pytest.mark.network
-@pytest.mark.llm
-@pytest.mark.slow
 def test_cosolver_hpc_mcp_tools_in_docker(tmp_path: Path) -> None:
     from openhands.sdk import LLM, Conversation
     from openhands.workspace import DockerWorkspace
@@ -217,9 +220,7 @@ def test_cosolver_hpc_mcp_tools_in_docker(tmp_path: Path) -> None:
     from sciencehands.agents import ScienceHandsAgent
 
     # --- Preflight ---------------------------------------------------------
-    if not shutil.which("docker"):
-        pytest.skip("Docker is required")
-    subprocess.run(["docker", "info"], check=True, capture_output=True, timeout=30)
+    require_live_environment((), executables=("docker",))
     image = os.environ.get(
         "SCIENCEHANDS_AGENT_SERVER_IMAGE", settings.DEFAULT_AGENT_SERVER_IMAGE
     )
@@ -240,7 +241,7 @@ def test_cosolver_hpc_mcp_tools_in_docker(tmp_path: Path) -> None:
     secrets_path.chmod(0o600)
     secrets = dotenv_values(secrets_path)
     backend = (secrets.get("HPC_BACKEND") or "sfapi").lower()
-    llm_model = os.environ.get("LLM_MODEL") or secrets.get("LLM_MODEL")
+    llm_model = os.environ.get("LLM_MODEL") or secrets.get("LLM_MODEL") or "litellm_proxy/gpt-5-mini"
     llm_api_key = os.environ.get("LLM_API_KEY") or secrets.get("LLM_API_KEY")
     llm_base_url = docker_llm_url(
         os.environ.get("LLM_BASE_URL") or secrets.get("LLM_BASE_URL")
@@ -254,148 +255,147 @@ def test_cosolver_hpc_mcp_tools_in_docker(tmp_path: Path) -> None:
     project.chmod(0o777)
     print(f"\nHPC MCP test artifacts: {project}", flush=True)
 
-    # --- Build the agent as base_runner does --------------------------------
-    agent_config = load_yaml(
-        base_runner.paths.PACKAGE_ROOT / "agents" / "config" / ROLE / "default.yaml"
-    )
-    container_package_root, overlay_volumes = base_runner._developer_overlay_resources()
-    builder = ScienceHandsAgent(
-        role=ROLE,
-        execution_environment="default",
-        docker_volume=container_package_root,
-        project_root=CONTAINER_PROJECT,
-        agent_config=agent_config,
-        identity_class=IDENTITY_CLASS,
-        identity=IDENTITY,
-    )
-    # _build_mcp() (not build_mcp_config()) is the path create() uses to merge identities.
-    mcp_config = builder._build_mcp()
-    assert {"cosolver", "hpc"} <= set(mcp_config["mcpServers"]), mcp_config
-    hpc_server = mcp_config["mcpServers"]["hpc"]
-    assert "thes_mcp.third_party.hpc.mcp_server" in " ".join(hpc_server["args"])
-    assert "hpc-run" in {skill.name for skill in builder._build_agent_context().skills}
-    (project / "mcp.json").write_text(
-        json.dumps({"mcpServers": {"hpc": hpc_server}}), encoding="utf-8"
-    )
-    (project / "probe_hpc_mcp.py").write_text(PROBE_SCRIPT, encoding="utf-8")
-
-    host_tmp = tmp_path / "credentials"
-    host_tmp.mkdir()
-    volumes = base_runner._agent_credential_volumes(host_tmp)
-    credential_copies = base_runner._agent_credential_copies()
-    if backend == "sfapi" and not secrets.get("SFAPI_CLIENT_ID"):
-        key_path = secrets.get("SFAPI_KEY_PATH")
-        assert key_path, "Set SFAPI_KEY_PATH in secrets.env"
-        assert container_visible(key_path, [f"{s}:{d}" for s, d in credential_copies]), (
-            f"SFAPI_KEY_PATH={key_path} is not copied into the agent container: "
-            f"{credential_copies}"
+    try:
+        # --- Build the agent as base_runner does ---------------------------
+        agent_config = load_yaml(
+            base_runner.paths.PACKAGE_ROOT / "agents" / "config" / ROLE / "default.yaml"
         )
-    elif backend == "ssh":
-        assert secrets.get("SSH_HOST"), "Set SSH_HOST in secrets.env for HPC_BACKEND=ssh"
-    volumes += overlay_volumes
-    volumes += [
-        f"{HPC_SOURCE}:{CONTAINER_HPC_SOURCE}:ro",
-        f"{project}:{CONTAINER_PROJECT}",
-    ]
-
-    agent = builder.create(LLM(
-        usage_id="sh_hpc_mcp_integration_test",
-        model=builder.effective_agent_model(llm_model),
-        base_url=llm_base_url,
-        api_key=SecretStr(llm_api_key),
-        drop_params=True,
-        timeout=120,
-        num_retries=1,
-    ))
-
-    events: list[dict] = []
-
-    def capture(event) -> None:
-        data = event.model_dump(mode="json")
-        events.append(data)
-        with (project / "events.jsonl").open("a", encoding="utf-8") as log:
-            log.write(json.dumps(data) + "\n")
-
-    with DockerWorkspace(
-        server_image=image,
-        forward_env=["MCP_TOOL_TIMEOUT_SECONDS"],
-        platform=detect_platform(),
-        volumes=volumes,
-    ) as workspace:
-        from sciencehands.app import container_access
-
-        container_access.copy_into_container(workspace._container_id, credential_copies)
-        # --- 1. MCP server starts and its tools work, independent of the LLM ---
-        result = workspace.execute_command(shlex.join([
-            "/agent-server/.venv/bin/python", f"{CONTAINER_PROJECT}/probe_hpc_mcp.py",
-            f"{CONTAINER_PROJECT}/mcp.json", SQUEUE_COMMAND,
-        ]), timeout=600)
-        assert result.exit_code == 0 and not result.timeout_occurred, (
-            f"HPC MCP probe failed:\n{result.stdout}\n{result.stderr}"
+        container_package_root, overlay_volumes = base_runner._developer_overlay_resources()
+        builder = ScienceHandsAgent(
+            role=ROLE,
+            execution_environment="default",
+            docker_volume=container_package_root,
+            project_root=CONTAINER_PROJECT,
+            agent_config=agent_config,
+            identity_class=IDENTITY_CLASS,
+            identity=IDENTITY,
         )
-        probe = json.loads(result.stdout.strip().splitlines()[-1])
-        (project / "probe.json").write_text(json.dumps(probe, indent=2), encoding="utf-8")
-        for tool in EXPECTED_TOOLS:
-            assert any(tool_matches(name, tool) for name in probe["tools"]), (
-                f"{tool} not registered by the HPC MCP server: {probe['tools']}"
+        # _build_mcp() (not build_mcp_config()) is the path create() uses to merge identities.
+        mcp_config = builder._build_mcp()
+        assert {"cosolver", "hpc"} <= set(mcp_config["mcpServers"]), mcp_config
+        hpc_server = mcp_config["mcpServers"]["hpc"]
+        assert "thes_mcp.third_party.hpc.mcp_server" in " ".join(hpc_server["args"])
+        assert "hpc-run" in {skill.name for skill in builder._build_agent_context().skills}
+        (project / "mcp.json").write_text(
+            json.dumps({"mcpServers": {"hpc": hpc_server}}), encoding="utf-8"
+        )
+        (project / "probe_hpc_mcp.py").write_text(PROBE_SCRIPT, encoding="utf-8")
+
+        host_tmp = tmp_path / "credentials"
+        host_tmp.mkdir()
+        volumes = base_runner._agent_credential_volumes(host_tmp)
+        credential_copies = base_runner._agent_credential_copies()
+        if backend == "sfapi" and not secrets.get("SFAPI_CLIENT_ID"):
+            key_path = secrets.get("SFAPI_KEY_PATH")
+            assert key_path, "Set SFAPI_KEY_PATH in secrets.env"
+            assert container_visible(key_path, [f"{s}:{d}" for s, d in credential_copies]), (
+                f"SFAPI_KEY_PATH={key_path} is not copied into the agent container: "
+                f"{credential_copies}"
             )
-        check_user_info(probe["user_info"], secrets.get("NERSC_ACCOUNT"))
-        check_squeue(probe["squeue"])
+        elif backend == "ssh":
+            assert secrets.get("SSH_HOST"), "Set SSH_HOST in secrets.env for HPC_BACKEND=ssh"
+        volumes += overlay_volumes
+        volumes += [
+            f"{HPC_SOURCE}:{CONTAINER_HPC_SOURCE}:ro",
+            f"{project}:{CONTAINER_PROJECT}",
+        ]
 
-        # --- 2. The agent sees the tools and gets valid results from them ---
-        conversation = Conversation(
-            agent=agent,
-            workspace=workspace,
-            callbacks=[capture],
-            secrets={"LLM_API_KEY": llm_api_key},
-            max_iteration_per_run=30,
+        agent = builder.create(LLM(
+            usage_id="sh_hpc_mcp_integration_test",
+            model=builder.effective_agent_model(llm_model),
+            base_url=llm_base_url,
+            api_key=SecretStr(llm_api_key),
+            drop_params=True,
+            timeout=120,
+            num_retries=1,
+        ))
+
+        events: list[dict] = []
+
+        def capture(event) -> None:
+            data = event.model_dump(mode="json")
+            events.append(data)
+            with (project / "events.jsonl").open("a", encoding="utf-8") as log:
+                log.write(json.dumps(data) + "\n")
+
+        with DockerWorkspace(
+            server_image=image,
+            forward_env=["MCP_TOOL_TIMEOUT_SECONDS"],
+            platform=detect_platform(),
+            volumes=volumes,
+        ) as workspace:
+            from sciencehands.app import container_access
+
+            container_access.copy_into_container(workspace._container_id, credential_copies)
+            # --- 1. MCP server starts and its tools work, independent of the LLM ---
+            result = workspace.execute_command(shlex.join([
+                "/agent-server/.venv/bin/python", f"{CONTAINER_PROJECT}/probe_hpc_mcp.py",
+                f"{CONTAINER_PROJECT}/mcp.json", SQUEUE_COMMAND,
+            ]), timeout=600)
+            assert result.exit_code == 0 and not result.timeout_occurred, (
+                f"HPC MCP probe failed:\n{result.stdout}\n{result.stderr}"
+            )
+            probe = json.loads(result.stdout.strip().splitlines()[-1])
+            (project / "probe.json").write_text(json.dumps(probe, indent=2), encoding="utf-8")
+            for tool in EXPECTED_TOOLS:
+                assert any(tool_matches(name, tool) for name in probe["tools"]), (
+                    f"{tool} not registered by the HPC MCP server: {probe['tools']}"
+                )
+            check_user_info(probe["user_info"], secrets.get("NERSC_ACCOUNT"))
+            check_squeue(probe["squeue"])
+
+            # --- 2. The agent sees the tools and gets valid results from them ---
+            conversation = Conversation(
+                agent=agent,
+                workspace=workspace,
+                callbacks=[capture],
+                secrets={"LLM_API_KEY": llm_api_key},
+                max_iteration_per_run=30,
+            )
+            try:
+                with conversation_deadline():
+                    conversation.send_message(task_prompt())
+                    conversation.run()
+            finally:
+                # Reconcile remote events before closing the websocket callback.
+                seen = {item["id"] for item in events}
+                for event in conversation.state.events:
+                    if event.id not in seen:
+                        capture(event)
+                conversation.close()
+
+        registered = registered_tool_names(events)
+        for tool in EXPECTED_TOOLS:
+            assert any(tool_matches(name, tool) for name in registered), (
+                f"{tool} not registered with the agent: {sorted(registered)}"
+            )
+
+        user_infos = [data for data in tool_results(events, "hpc_user_info") if data.get("success")]
+        assert user_infos, f"No successful hpc_user_info call: {tool_results(events, 'hpc_user_info')}"
+        check_user_info(user_infos[-1], secrets.get("NERSC_ACCOUNT"))
+        modules = [data for data in tool_results(events, "hpc_module_avail") if data.get("success")]
+        assert modules and modules[-1].get("output"), (
+            f"No successful hpc_module_avail call: {tool_results(events, 'hpc_module_avail')}"
         )
-        try:
-            with conversation_deadline():
-                conversation.send_message(task_prompt())
-                conversation.run()
-        finally:
-            # Reconcile remote events before closing the websocket callback.
-            seen = {item["id"] for item in events}
-            for event in conversation.state.events:
-                if event.id not in seen:
-                    capture(event)
-            conversation.close()
+        squeues = tool_results(events, "slurm_command")
+        assert squeues, "Agent never called slurm_command"
+        check_squeue(squeues[-1])
+        assert not tool_results(events, "slurm_submit"), "Agent submitted a Slurm job"
 
-    registered = registered_tool_names(events)
-    for tool in EXPECTED_TOOLS:
-        assert any(tool_matches(name, tool) for name in registered), (
-            f"{tool} not registered with the agent: {sorted(registered)}"
+        final = final_response(events)
+        (project / "final_response.txt").write_text(final, encoding="utf-8")
+        line = next(
+            (line.strip() for line in final.splitlines() if line.strip().startswith(RESULT_PREFIX)),
+            None,
         )
-
-    user_infos = [data for data in tool_results(events, "hpc_user_info") if data.get("success")]
-    assert user_infos, f"No successful hpc_user_info call: {tool_results(events, 'hpc_user_info')}"
-    check_user_info(user_infos[-1], secrets.get("NERSC_ACCOUNT"))
-    modules = [data for data in tool_results(events, "hpc_module_avail") if data.get("success")]
-    assert modules and modules[-1].get("output"), (
-        f"No successful hpc_module_avail call: {tool_results(events, 'hpc_module_avail')}"
-    )
-    squeues = tool_results(events, "slurm_command")
-    assert squeues, "Agent never called slurm_command"
-    check_squeue(squeues[-1])
-    assert not tool_results(events, "slurm_submit"), "Agent submitted a Slurm job"
-
-    final = final_response(events)
-    (project / "final_response.txt").write_text(final, encoding="utf-8")
-    line = next(
-        (line.strip() for line in final.splitlines() if line.strip().startswith(RESULT_PREFIX)),
-        None,
-    )
-    assert line is not None, f"Final response omitted {RESULT_PREFIX}: {final}"
-    reported = json.loads(line.removeprefix(RESULT_PREFIX))
-    for key in ("user", "home", "scratch"):
-        assert reported[key] == user_infos[-1][key], f"Agent reported incorrect {key}"
-    assert reported["squeue_return_code"] == squeues[-1]["return_code"]
-    print(
-        f"\nPASS: user={reported['user']} scratch={reported['scratch']} "
-        f"tools={len(registered)} artifacts={project}"
-    )
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "--run-integration", "-s"]))
+        assert line is not None, f"Final response omitted {RESULT_PREFIX}: {final}"
+        reported = json.loads(line.removeprefix(RESULT_PREFIX))
+        for key in ("user", "home", "scratch"):
+            assert reported[key] == user_infos[-1][key], f"Agent reported incorrect {key}"
+        assert reported["squeue_return_code"] == squeues[-1]["return_code"]
+        print(
+            f"\nPASS: user={reported['user']} scratch={reported['scratch']} "
+            f"tools={len(registered)} artifacts={project}"
+        )
+    finally:
+        restore_tmp_path_ownership(project, image=image)

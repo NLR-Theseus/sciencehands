@@ -1,25 +1,16 @@
-"""Smoke runner for tools exposed by thes_mcp/cosolver/mcp_server.py.
+"""Integration smoke test for tools exposed by thes_mcp/cosolver/mcp_server.py.
 
-This file is an integration-style script (not pytest-style unit tests): it spins up
-an OpenHands cosolver agent in DockerWorkspace and asks it to call MCP tools with
-realistic payloads.
+Spins up an OpenHands cosolver agent in DockerWorkspace and asks it to call
+MCP tools with realistic payloads.
 
 LLM_BASE_URL overrides the container-facing LiteLLM URL, including gateway IPs.
 Set SCIENCEHANDS_HOME to the deployment containing the agent secrets.env file.
 
-Usage:
-    # Run all scenarios for both profiles
-    python tests/tools/test_cosolver_communication_mcp.py
-
-    # Run all scenarios for one profile
-    python tests/tools/test_cosolver_communication_mcp.py --profile delegation
-
-    # Run a single scenario (tool must exist in selected profile)
-    python tests/tools/test_cosolver_communication_mcp.py --tool message_coadvisor
+Run:
+    pytest tests/tools/test_cosolver_communication_mcp.py --run-integration -s
 """
 
 
-import argparse
 import os
 from pathlib import Path
 import random 
@@ -259,7 +250,7 @@ def run_smoke(
 def test_cosolver_communication_mcp_smoke() -> None:
     random_host_port = random.randint(8000, 9000)
     run_smoke(
-        llm_model="litellm_proxy/gpt-5-mini",
+        llm_model=os.getenv("LLM_MODEL", "litellm_proxy/gpt-5-mini"),
         repo=DEFAULT_REPO,
         profile="default",
         tool=None,
@@ -268,69 +259,3 @@ def test_cosolver_communication_mcp_smoke() -> None:
         host_port=random_host_port,
         skip_on_missing_env=True,
     )
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Exercise individual cosolver_communication MCP tool calls via the OpenHands SDK in DockerWorkspace."
-    )
-    parser.add_argument(
-        "--llm",
-        type=str,
-        default="litellm_proxy/us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-        help="LLM model to use for the agent.",
-    )
-    parser.add_argument(
-        "--repo",
-        type=str,
-        default=DEFAULT_REPO,
-        help="GitHub repo in owner/name format used for container workspace context.",
-    )
-    parser.add_argument(
-        "--profile",
-        type=str,
-        choices=["default"],
-        default="default",
-        help="Which cosolver profile(s) to exercise.",
-    )
-    parser.add_argument(
-        "--tool",
-        type=str,
-        choices=ALL_TOOL_NAMES,
-        default=None,
-        help="Which MCP tool scenario to exercise. If omitted, runs all scenarios for selected profile(s).",
-    )
-    parser.add_argument(
-        "--query",
-        type=str,
-        default=None,
-        help="Override the default prompt for the selected tool.",
-    )
-    parser.add_argument(
-        "--server-image",
-        type=str,
-        default=DEFAULT_SERVER_IMAGE,
-        help="Agent-server Docker image for DockerWorkspace.",
-    )
-    parser.add_argument(
-        "--host-port",
-        type=int,
-        default=8010,
-        help="Host port used by DockerWorkspace agent server.",
-    )
-    args = parser.parse_args()
-
-    run_smoke(
-        llm_model=args.llm,
-        repo=args.repo,
-        profile=args.profile,
-        tool=args.tool,
-        query=args.query,
-        server_image=args.server_image,
-        host_port=args.host_port,
-        skip_on_missing_env=False,
-    )
-
-
-if __name__ == "__main__":
-    main()

@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import select
@@ -10,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 import uuid
 from typing import TextIO
 import json
@@ -19,6 +21,32 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "sciencehands" / "app" / "base_runner.py"
+DEFAULT_DOCKER_LLM_BASE_URL = "http://host.docker.internal:4000/v1"
+
+
+def validate_llm_base_url(value: str) -> str:
+    """Validate and normalize a LiteLLM HTTP(S) base URL reachable from Docker."""
+    try:
+        parsed = urlsplit(value)
+        valid = parsed.scheme in {"http", "https"} and parsed.hostname and (
+            parsed.port is None or parsed.port > 0
+        )
+    except ValueError as exc:
+        raise ValueError(f"Invalid LiteLLM URL: {exc}") from exc
+    if not valid:
+        raise ValueError("LiteLLM URL must be an absolute HTTP(S) URL")
+    return value.rstrip("/")
+
+
+def configured_llm_base_url(
+    environ: Mapping[str, str] | None = None,
+    *,
+    override_var: str | None = None,
+    default: str = DEFAULT_DOCKER_LLM_BASE_URL,
+) -> str:
+    env = os.environ if environ is None else environ
+    raw = (env.get(override_var) if override_var else None) or env.get("LLM_BASE_URL") or default
+    return validate_llm_base_url(raw)
 
 
 @contextmanager
@@ -93,23 +121,24 @@ def leftover_resources(tmp_path: Path) -> list[str]:
     return leftovers
 
 
-def restore_tmp_path_ownership(tmp_path: Path) -> None:
+def restore_tmp_path_ownership(tmp_path: Path, *, image: str | None = None) -> None:
     """Final cleanup: verify nothing test-owned survived, then reclaim the tree.
 
     A cleanup attempt is not proof of cleanup, so leftovers fail the test.
     """
     leftovers = leftover_resources(tmp_path) if shutil.which("docker") else []
-    _restore_ownership(tmp_path)
+    _restore_ownership(tmp_path, image=image)
     if leftovers:
         raise AssertionError("Live test left resources behind: " + ", ".join(leftovers))
 
 
-def _restore_ownership(tmp_path: Path) -> None:
+def _restore_ownership(tmp_path: Path, *, image: str | None = None) -> None:
+    target_image = image or os.environ["SCIENCEHANDS_AGENT_SERVER_IMAGE"]
     subprocess.run(
         [
             "docker", "run", "--rm", "--network", "none", "--user", "0:0",
             "--volume", f"{tmp_path}:/test-root", "--entrypoint", "/bin/sh",
-            os.environ["SCIENCEHANDS_AGENT_SERVER_IMAGE"],
+            target_image,
             "-c", 'chown -hR "$1:$2" /test-root', "cleanup",
             str(os.getuid()), str(os.getgid()),
         ],

@@ -14,7 +14,6 @@ import shlex
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -90,10 +89,7 @@ def test_other_roles_keep_rotation(auth_dir):
 
 
 @pytest.fixture
-def runner_git_commands(tmp_path, monkeypatch):
-    import openhands.sdk
-    import openhands.workspace
-
+def runner_git_commands(tmp_path):
     def capture(agent_name, rotating, advisor_token=None, git_only=True):
         auth_dir = tmp_path / "auth"
         auth_dir.mkdir(exist_ok=True)
@@ -101,60 +97,39 @@ def runner_git_commands(tmp_path, monkeypatch):
             publish_agent_token(auth_dir, BOT)
         else:
             (auth_dir / "gh_token").unlink(missing_ok=True)
-        monkeypatch.setenv("SCIENCEHANDS_AUTH_DIR", str(auth_dir))
-        monkeypatch.setenv("GH_TOKEN", BOT if rotating else PAT)
-        monkeypatch.setenv("LLM_API_KEY", "test-key")
-        monkeypatch.setenv("LLM_MODEL", "test-model")
-        if advisor_token:
-            monkeypatch.setenv("HUMAN_ADVISOR_GH_TOKEN", advisor_token)
-        else:
-            monkeypatch.delenv("HUMAN_ADVISOR_GH_TOKEN", raising=False)
-        monkeypatch.setattr(base_runner, "_find_free_port", lambda port, **kwargs: port)
-        monkeypatch.setattr(base_runner, "load_yaml", lambda path: {"heartbeat_mode": "dynamic"})
-        monkeypatch.setattr(base_runner, "_should_bootstrap_team", lambda *args: False)
-        monkeypatch.setattr(base_runner, "_probe_llm_api", lambda *args: None)
-        monkeypatch.setattr(base_runner, "_developer_overlay_resources", lambda: ("/package", []))
-        monkeypatch.setattr(base_runner, "_agent_spec_fields", lambda **kwargs: {})
-        monkeypatch.setattr(base_runner, "_conversation_persistence", lambda *args: (None, None))
-        secrets = tmp_path / "secrets.env"
-        secrets.write_text("")
-        monkeypatch.setattr(base_runner.settings, "secrets_env_file", lambda: secrets)
-        host_tmp = tmp_path / "host-tmp"
-        host_tmp.mkdir(exist_ok=True)
-        monkeypatch.setattr(base_runner.tempfile, "mkdtemp", lambda **kwargs: str(host_tmp))
-        monkeypatch.setattr(openhands.sdk, "LLM", MagicMock())
-        commands = []
 
-        class CloneReached(Exception):
-            pass
+        auth = resolve_github_auth(
+            agent_name, BOT if rotating else PAT, advisor_token, auth_dir
+        )
+        mount = base_runner._container_auth_volume(auth, auth_dir)
+        expected_mount = f"{auth_dir / 'container'}:{base_runner.CONTAINER_AUTH_DIR}:ro"
+        assert (mount == expected_mount) == (
+            rotating and not (agent_name == ADVISOR and advisor_token)
+        )
+
+        commands = []
 
         def execute(command):
             commands.append(command)
-            if command.startswith("git clone "):
-                raise CloneReached
             return SimpleNamespace(
-                exit_code=0, stdout="/usr/bin/gh\n" if command == "command -v gh" else "",
+                exit_code=0,
+                stdout="/usr/bin/gh\n" if command == "command -v gh" else "",
             )
 
-        workspace = MagicMock()
-        workspace._container_id = "test-container-id"
-        workspace.execute_command.side_effect = execute
-        factory = MagicMock()
-        factory.return_value.__enter__.return_value = workspace
-        monkeypatch.setattr(openhands.workspace, "DockerWorkspace", factory)
-        with pytest.raises(CloneReached):
-            base_runner.run_agent_session(
-                repo="test/project", initial_trigger=None, agent_role_config="default.yaml",
-                execution_environment="default", workspace_dir=str(tmp_path),
-                inbox_dir=str(tmp_path / "inbox"), agent_name=agent_name,
-            )
-        mounts = factory.call_args.kwargs["volumes"]
-        expected_mount = f"{auth_dir / 'container'}:{base_runner.CONTAINER_AUTH_DIR}:ro"
-        assert (expected_mount in mounts) == (
-            rotating and not (agent_name == ADVISOR and advisor_token)
+        base_runner._configure_container_git_and_auth(
+            SimpleNamespace(execute_command=execute),
+            auth=auth,
+            owner="test",
+            repo_name="project",
+            gh_host="github.com",
+            agent_name=agent_name,
         )
         if git_only:
-            return [command for command in commands if command.startswith("git ") or ".git-credentials" in command]
+            return [
+                command
+                for command in commands
+                if command.startswith("git ") or ".git-credentials" in command
+            ]
         return commands
 
     return capture
@@ -287,19 +262,19 @@ def test_gh_wrapper_fails_closed(gh_wrapper, state):
     SimpleNamespace(exit_code=0, stdout="gh\n"),
 ])
 def test_gh_wrapper_rejects_missing_or_nonabsolute_binary(result):
-    workspace = MagicMock()
-    workspace.execute_command.return_value = result
+    seen = []
+    workspace = SimpleNamespace(execute_command=lambda cmd: (seen.append(cmd), result)[1])
     with pytest.raises(RuntimeError, match="gh"):
         base_runner._install_gh_token_wrapper(workspace)
-    workspace.execute_command.assert_called_once_with("command -v gh")
+    assert seen == ["command -v gh"]
 
 
 def test_gh_wrapper_install_failure_stops_setup():
-    workspace = MagicMock()
-    workspace.execute_command.side_effect = [
+    results = iter([
         SimpleNamespace(exit_code=0, stdout="/usr/bin/gh\n"),
         SimpleNamespace(exit_code=1, stdout=""),
-    ]
+    ])
+    workspace = SimpleNamespace(execute_command=lambda _cmd: next(results))
     with pytest.raises(RuntimeError, match="install"):
         base_runner._install_gh_token_wrapper(workspace)
 

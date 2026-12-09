@@ -26,18 +26,17 @@ This is a host-level E2E test: it spawns a real tmux session, a real Docker
 container, and makes real LLM calls. It is slow (several minutes) and costs
 money.
 
-Usage:
+Run:
     export GH_TOKEN=ghp_...
     export LLM_API_KEY=sk-...
+    export REPO=NLR-Theseus/discoverybench_assistant_testing  # optional
+    export SCIENCEHANDS_E2E_TIMEOUT=600  # optional
 
-    python tests/app/test_mid_run_usage_snapshot.py \\
-        --repo NLR-Theseus/discoverybench_assistant_testing \\
-        [--timeout 600]
+    pytest tests/app/test_mid_run_usage_snapshot.py --run-integration -s
 """
 
 from __future__ import annotations
 
-import argparse
 import io
 import json
 import os
@@ -228,18 +227,14 @@ def _check_snapshot_shape(snap: dict) -> Optional[str]:
 # ---------------------------------------------------------------------------
 
 
-def run_test(repo: str, timeout_s: int) -> bool:
-    """Run the mid-run usage snapshot E2E test. Returns True on pass."""
+def run_test(repo: str, timeout_s: int) -> None:
+    """Run the mid-run usage snapshot E2E test."""
 
     for var in ("GH_TOKEN", "LLM_API_KEY"):
-        if not os.environ.get(var):
-            print(f"FAIL: {var} not set")
-            return False
+        assert os.environ.get(var), f"{var} not set"
 
     runner_script = str(PROJECT_ROOT / "sciencehands" / "app" / "base_runner.py")
-    if not Path(runner_script).exists():
-        print(f"FAIL: runner script not found at {runner_script}")
-        return False
+    assert Path(runner_script).exists(), f"runner script not found at {runner_script}"
 
     ts = int(time.time())
     cosolver_id = f"{TEST_SESSION_PREFIX}cosolver_{ts}"
@@ -286,16 +281,12 @@ def run_test(repo: str, timeout_s: int) -> bool:
         print("[test] starting cosolver tmux session...")
         session_mgr.start_session(cosolver, runner_cmd)
         time.sleep(2)
-        if not tmux_session_exists(tmux_name):
-            print(f"FAIL: cosolver tmux session '{tmux_name}' did not start")
-            return False
+        assert tmux_session_exists(tmux_name), f"cosolver tmux session '{tmux_name}' did not start"
         print(f"  tmux session alive: {tmux_name} ✅")
         print(f"  debug: tmux attach -t {tmux_name}")
 
         # No snapshot may exist before the first interval elapses.
-        if _read_snapshot(cosolver_ws) is not None:
-            print("FAIL: usage.json existed before the runner even started")
-            return False
+        assert _read_snapshot(cosolver_ws) is None, "usage.json existed before the runner even started"
 
         # ------------------------------------------------------------------ #
         # 2. Wait for the first mid-run snapshot                               #
@@ -308,22 +299,18 @@ def run_test(repo: str, timeout_s: int) -> bool:
         snap1, status1 = _wait_for_snapshot(
             cosolver_ws, timeout_s=first_timeout, require_label="in-progress"
         )
-        if snap1 is None:
-            print(
-                f"FAIL: no in-progress usage.json snapshot within {first_timeout}s "
-                f"(runner status={status1!r}); the turn never spanned a "
-                f"TOKEN_USAGE_LOG_INTERVAL_S boundary while alive"
-            )
-            return False
+        assert snap1 is not None, (
+            f"no in-progress usage.json snapshot within {first_timeout}s "
+            f"(runner status={status1!r}); the turn never spanned a "
+            f"TOKEN_USAGE_LOG_INTERVAL_S boundary while alive"
+        )
         print("  snapshot written mid-turn (label='in-progress') ✅")
 
         # ------------------------------------------------------------------ #
         # 3. Assert it carries real cumulative stats                           #
         # ------------------------------------------------------------------ #
         shape_err = _check_snapshot_shape(snap1)
-        if shape_err:
-            print(f"FAIL: {shape_err}")
-            return False
+        assert not shape_err, shape_err
         c1 = snap1["combined"]
         print(
             f"  cumulative stats ✅  p={c1['prompt_tokens']} "
@@ -345,23 +332,17 @@ def run_test(repo: str, timeout_s: int) -> bool:
             "snapshot read error",
             "STALE",
         ):
-            if bad in view:
-                print(f"FAIL: aggregated view reported '{bad}' for a live snapshot")
-                return False
-        if cosolver_id not in view:
-            print(f"FAIL: aggregated view did not list session {cosolver_id}")
-            return False
+            assert bad not in view, f"aggregated view reported '{bad}' for a live snapshot"
+        assert cosolver_id in view, f"aggregated view did not list session {cosolver_id}"
         for token in (
             f"p={c1['prompt_tokens']}",
             f"c={c1['completion_tokens']}",
             f"$={c1['cost']:.4f}",
         ):
-            if token not in view:
-                print(
-                    f"FAIL: aggregated view missing '{token}'; the daemon is not "
-                    f"reading the snapshot the runner wrote.\n{view}"
-                )
-                return False
+            assert token in view, (
+                f"aggregated view missing '{token}'; the daemon is not reading "
+                f"the snapshot the runner wrote.\n{view}"
+            )
         print("  daemon aggregated view matches the snapshot ✅")
 
         # ------------------------------------------------------------------ #
@@ -376,26 +357,20 @@ def run_test(repo: str, timeout_s: int) -> bool:
             timeout_s=SECOND_SNAPSHOT_TIMEOUT_S,
             newer_than_ts=snap1["ts"],
         )
-        if snap2 is None:
-            print(
-                f"FAIL: usage.json was not refreshed within "
-                f"{SECOND_SNAPSHOT_TIMEOUT_S}s (runner status={status2!r})"
-            )
-            return False
+        assert snap2 is not None, (
+            f"usage.json was not refreshed within {SECOND_SNAPSHOT_TIMEOUT_S}s "
+            f"(runner status={status2!r})"
+        )
 
         shape_err = _check_snapshot_shape(snap2)
-        if shape_err:
-            print(f"FAIL: second snapshot invalid: {shape_err}")
-            return False
+        assert not shape_err, f"second snapshot invalid: {shape_err}"
 
         c2 = snap2["combined"]
         for key in COMBINED_COUNTER_KEYS + ("cost",):
-            if c2[key] < c1[key]:
-                print(
-                    f"FAIL: '{key}' went backwards between snapshots "
-                    f"({c1[key]} → {c2[key]}); usage must be cumulative"
-                )
-                return False
+            assert c2[key] >= c1[key], (
+                f"'{key}' went backwards between snapshots ({c1[key]} → {c2[key]}); "
+                "usage must be cumulative"
+            )
         if c2["prompt_tokens"] + c2["completion_tokens"] == (
             c1["prompt_tokens"] + c1["completion_tokens"]
         ):
@@ -411,19 +386,11 @@ def run_test(repo: str, timeout_s: int) -> bool:
 
         view2 = _aggregated_view(session_mgr)
         print(view2)
-        if f"p={c2['prompt_tokens']}" not in view2:
-            print(
-                f"FAIL: aggregated view still shows stale numbers after the "
-                f"snapshot was refreshed.\n{view2}"
-            )
-            return False
+        assert f"p={c2['prompt_tokens']}" in view2, (
+            f"aggregated view still shows stale numbers after the snapshot was refreshed.\n{view2}"
+        )
         print("  daemon aggregated view tracks the refreshed snapshot ✅")
-
-        print("\n" + "=" * 60)
-        print("PASS: mid-run usage snapshot + daemon aggregation")
-        print("=" * 60)
         passed = True
-        return True
 
     finally:
         print("\n[test] cleaning up...")
@@ -466,39 +433,4 @@ def test_mid_run_usage_snapshot_e2e() -> None:
 
     repo = os.getenv("REPO", "NLR-Theseus/discoverybench_assistant_testing")
     timeout = int(os.getenv("SCIENCEHANDS_E2E_TIMEOUT", "600"))
-    assert run_test(repo=repo, timeout_s=timeout)
-
-
-# ---------------------------------------------------------------------------
-# CLI entry point
-# ---------------------------------------------------------------------------
-
-
-def main() -> None:
-    ap = argparse.ArgumentParser(
-        description="E2E Test: mid-run usage.json snapshot + daemon aggregation"
-    )
-    ap.add_argument(
-        "--repo",
-        default="NLR-Theseus/discoverybench_assistant_testing",
-        help="GitHub repo in owner/repo format",
-    )
-    ap.add_argument(
-        "--timeout",
-        type=int,
-        default=600,
-        help="Max seconds to wait for the first snapshot (default: 600)",
-    )
-    args = ap.parse_args()
-
-    print("=" * 60)
-    print("E2E Test: mid-run usage snapshot + daemon aggregation")
-    print(f"  repo:     {args.repo}")
-    print(f"  interval: {TOKEN_USAGE_LOG_INTERVAL_S}s")
-    print("=" * 60)
-
-    sys.exit(0 if run_test(repo=args.repo, timeout_s=args.timeout) else 1)
-
-
-if __name__ == "__main__":
-    main()
+    run_test(repo=repo, timeout_s=timeout)

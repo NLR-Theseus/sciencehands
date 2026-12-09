@@ -36,24 +36,17 @@ git submodule update --init --recursive
 Install the package with Python 3.12 or 3.13, and activate the environment:
 
 ```bash
-uv sync --locked
+uv sync --locked --extra proxy
 source .venv/bin/activate
 ```
 
-`uv sync --locked` installs the exact versions in `uv.lock`, the set CI tests. The
-`sciencehands` command is now on your PATH whenever the environment is active.
+This installs ScienceHands and the LiteLLM proxy in `.venv` using the versions in
+`uv.lock`. Include `--extra proxy` on future syncs to keep the proxy dependencies installed.
 
 ## 3. Start the LiteLLM proxy
 
 ScienceHands sends every LLM request through a local [LiteLLM](https://docs.litellm.ai/)
-proxy, which holds your provider keys. Install the version ScienceHands is tested with:
-
-```bash
-uv tool install --with python-multipart "litellm[proxy]==1.81.16"
-```
-
-Upgrade it on purpose rather than taking the newest release. If you installed LiteLLM
-before without `python-multipart`, or at another version, add `--force` to reinstall.
+proxy, which holds your provider keys.
 
 Copy the example config. Your copy is gitignored, so your keys stay out of the repo:
 
@@ -78,7 +71,7 @@ Delete the example entries you don't use. Then start the proxy in its own termin
 tmux window) from the repository root, and leave it running:
 
 ```bash
-litellm --config litellm/config.yaml
+.venv/bin/litellm --config litellm/config.yaml
 ```
 
 It listens on port 4000. If it fails with `Name or service not known`, add
@@ -91,7 +84,7 @@ It listens on port 4000. If it fails with `Name or service not known`, add
     Docker bridge gateway instead, which also keeps it off your network:
 
     ```bash
-    litellm --config litellm/config.yaml --host 172.17.0.1
+    .venv/bin/litellm --config litellm/config.yaml --host 172.17.0.1
     ```
 
     Find your gateway address with

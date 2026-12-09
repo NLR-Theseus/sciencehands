@@ -43,9 +43,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Lets `litellm --config ...` run its proxy from this venv. The README's
-# recommended route is a separate `uv tool install "litellm[proxy]"`, which
-# does not need these.
+# Dependencies for running the LiteLLM proxy from the project venv.
 proxy = [
   "apscheduler>=3.11.2,<4",
   "fastapi-sso>=0.21.0,<1",

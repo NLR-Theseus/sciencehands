@@ -38,13 +38,11 @@ provider. The full walkthrough, with what each step does, is
 # Install
 git clone --recurse-submodules https://github.com/NLR-Theseus/sciencehands.git
 cd sciencehands
-uv sync --locked
+uv sync --locked --extra proxy
 
 # LiteLLM proxy: add your provider and a master_key to config.yaml, then leave it running.
-# Run it outside the project's virtualenv: the litellm there lacks the proxy extras.
-uv tool install --with python-multipart "litellm[proxy]==1.81.16"
 cp litellm/example.config.yaml litellm/config.yaml
-litellm --config litellm/config.yaml
+.venv/bin/litellm --config litellm/config.yaml
 
 # In another terminal, from the repository root
 source .venv/bin/activate

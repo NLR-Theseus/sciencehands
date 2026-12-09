@@ -65,9 +65,9 @@ SFAPI_KEY_PATH=~/.superfacility/<your_key_dir>
 
 # Slurm defaults surfaced by hpc_user_info
 NERSC_ACCOUNT=mXXXX
-NERSC_PARTITION=debug
+NERSC_QOS=debug
 NERSC_CONSTRAINT=gpu
-# NERSC_QOS=
+# NERSC_PARTITION=
 
 # Optional behind corporate TLS inspection
 # CORPORATE_SSL_PATH=/path/to/corporate-ca.pem

@@ -56,8 +56,8 @@ MNIST training script, submit a GPU Slurm job on our cluster, monitor it to
 completion, and open a PR with the script, Slurm logs, and test accuracy.
 ```
 
-- Before launching, confirm your HPC credentials and Slurm defaults (`NERSC_ACCOUNT`, `NERSC_PARTITION`, `NERSC_CONSTRAINT` or SSH settings) are configured in `secrets.env` (see [HPC setup and auth](tools.md#setup-and-auth)).
-- Ask the agent to run a short smoke test (e.g., 1 epoch on a debug queue) before submitting longer GPU jobs, and to commit metrics/plots rather than large raw checkpoints.
+- Before launching, confirm your HPC credentials and Slurm defaults (`NERSC_ACCOUNT`, `NERSC_QOS`, `NERSC_CONSTRAINT`, or `NERSC_PARTITION` / SSH settings) are configured in `secrets.env` (see [HPC setup and auth](tools.md#setup-and-auth)).
+- Ask the agent to run a short smoke test (e.g., 1 epoch on the `debug` QOS) before submitting longer GPU jobs, and to commit metrics/plots rather than large raw checkpoints.
 
 ## Tips
 

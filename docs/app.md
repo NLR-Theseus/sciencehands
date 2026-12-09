@@ -60,23 +60,30 @@ Where a configuration value comes from, highest precedence first:
   With managed App credentials, the daemon refreshes the installation token
   in a file. The container's `gh` wrapper and Git credential helper read that
   file when needed; a process that keeps its initial token can outlive it.
-- Files are `KEY=value` lines; `export KEY=value` works too. Paths expand `~` and `$VAR`.
-- **An empty value means unset** at every layer, so a copied template full of `KEY=` lines does not blank out defaults.
-- **Host-only secrets** Keep `SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH`,
-  `SCIENCEHANDS_TEAM_RENDER_PROVISION_TOKEN`, `HUMAN_ADVISOR_GH_TOKEN`) out of `secrets.env`, which is bind-mounted into every agent container; `start` and
-  `config show` warn when they find one there.
-- Every other `sciencehands` command (`status`, `pause`, `stop`, `resume`, `reset-repo`)
-  reads the same settings files.
 
-**Which model.** Each agent (and its condenser) can use a different LLM . This is usually set in the agent's YAML configuration file (`model` and `condenser_model`, using the LiteLLM proxy catalog names). If instead you want to use the global `LLM_MODEL`, make sure `model` and `condenser_model` stay commented out in each agent's YAML file. The global `LLM_MODEL` has no hardcoded fallback:
+??? note "File format"
+
+    - Files are `KEY=value` lines; `export KEY=value` works too. Paths expand `~` and `$VAR`.
+    - **An empty value means unset** at every layer, so a copied template full of `KEY=` lines does not blank out defaults.
+    - **Host-only secrets** Keep `SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH`,
+      `SCIENCEHANDS_TEAM_RENDER_PROVISION_TOKEN`, `HUMAN_ADVISOR_GH_TOKEN`) out of `secrets.env`, which is bind-mounted into every agent container; `start` and
+      `config show` warn when they find one there.
+    - Every other `sciencehands` command (`status`, `pause`, `stop`, `resume`, `reset-repo`)
+      reads the same settings files.
+
+## Setting the LLM Models
+
+Each agent (and its condenser) on the team can use a different LLM . This is usually set in the agent's YAML configuration file (`model` and `condenser_model`, using the LiteLLM proxy catalog names). If instead you want to use the global `LLM_MODEL`, make sure `model` and `condenser_model` stay commented out in each agent's YAML file. 
+
+The global `LLM_MODEL` has no hardcoded fallback:
 
 - Unset, it becomes the **first `model_name` in your LiteLLM proxy config**, and
   `config show` names that file as the source. `start` prints the model it resolved.
-- Set to `litellm_proxy/<name>` the config does not serve, `start` refuses and lists
+- Set to `litellm_proxy/<name>` that the config does not serve, `start` refuses and lists
   the names it does serve before any agent starts.
 - Set to a direct provider model (`anthropic/…`), it is left alone.
-- `SCIENCEHANDS_LITELLM_CONFIG` points at a proxy config outside this checkout.
-
+- By default, ScienceHands reads `litellm/config.yaml` from the ScienceHands home directory.
+  If your LiteLLM proxy uses a different config file, set `SCIENCEHANDS_LITELLM_CONFIG` to that file’s path.
 
 
 ### Agent-server image

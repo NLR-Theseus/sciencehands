@@ -183,6 +183,7 @@ No reply? Run `sciencehands doctor --repo OWNER/REPO` and check the daemon's ter
 ## Next steps
 
 - **Day-to-day operations** (`status`, `pause`, `stop`, `resume`, `reset-repo`, and `start` options): see [Running the app](app.md).
+- **GitHub research guide**: Tips for using ScienceHands for a research project: see [GitHub research guide](github-research-guide.md)
 - **Select a custom contributed team** (such as `SH_CFD_TEAM_0`): see [Changing the selected team](agent-team-harness.md#changing-the-selected-team).
 - **GitHub Enterprise Server**: see [GitHub Enterprise Server](github-app.md#github-enterprise-server) for `SCIENCEHANDS_GITHUB_HOST` and self-hosted runner labels (`SCIENCEHANDS_TEAM_RUNS_ON`).
 - **Custom agent-server images**: see [Agent-server image](app.md#agent-server-image).

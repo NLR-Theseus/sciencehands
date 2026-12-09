@@ -13,14 +13,15 @@ ScienceHands has a hybrid, hierarchical agent team architecture:
 
 - 1 orchestrator, the Co-Advisor agent
 - Multiple role-based agent team members, dynamically recruited and given asynchronously delegated tasks by the Co-Advisor
+- Short-lived software engineering agents for quick tasks, not considered part of the persistent agent team
 - Sub-agents, given synchronously (blocking) delegated tasks by role-based agents
 
 
-| Role | Session scope | Purpose |
-| --- | --- | --- |
-| `coadvisor` | One session per repository | Coordinates the team, delegates work, and maintains the roster and plan |
-| `cosolver` | One session per repository issue | Executes scientific and coding tasks, with optional specialist sub-agents |
-| `swe-agent` | One short-lived session per task | Handles small, non-scientific software-engineering tasks and exits |
+| Role | Session scope | Max concurrent sessions per repository | Purpose |
+| --- | --- | --- | --- |
+| `coadvisor` | One session per repository | 1 | Coordinates the team, delegates work, and maintains the roster and plan |
+| `cosolver` | One session per repository issue | `max_cosolvers` in the Co-Advisor config | Executes scientific and coding tasks, with optional generic or specialist sub-agents |
+| `swe-agent` | One short-lived session per task | `max_swe_agents` in the Co-Advisor config (`0` disables SWE delegation) | Handles small, non-scientific software-engineering tasks and exits |
 
 The role controls routing and session lifetime; a YAML config controls
 prompts, tools, MCP servers, skills, models, and sub-agents:
@@ -385,4 +386,4 @@ than adding domain-specific entries to the built-in cosolver profile.
 Agent memory is stored as plain Markdown files inside the target repository under `.sciencehands/` so it is reviewable in PRs and persists across sessions:
 
 - **Per-issue working memory (`AGENTS.md` and `plan.md`):** When a cosolver starts an issue, `task_intake` creates `.sciencehands/<identity>/issue_<N>/AGENTS.md` and `plan.md` (or `.sciencehands/issue_<N>/` for a generic cosolver). The agent updates `plan.md` and records issue-specific findings, failed attempts, and working notes in `AGENTS.md` as it works.
-- **Per-role, cross-issue memory (`memory.md`):** Named team identities also maintain a shared `.sciencehands/<identity>/memory.md` that persists across issues. `task_intake` reads this file and returns it to the agent as `role_memory` at the start of every new issue. Before opening its final PR, the agent calls `graduate_memory` to distill reusable lessons from its issue-scoped `AGENTS.md` into `.sciencehands/<identity>/memory.md` and commits the update with the PR so future tasks inherit it.
+- **Per-role, cross-issue memory (`memory.md`):** Named team identities also maintain a shared `.sciencehands/<identity>/memory.md` that persists across issues. `task_intake` reads this file and returns it to the agent as `role_memory` at the start of every new issue. Before opening its final PR, the agent calls `graduate_memory` to distill reusable lessons into `.sciencehands/<identity>/memory.md` and commits the update with the PR so future tasks inherit it.

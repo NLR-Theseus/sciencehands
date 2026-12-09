@@ -819,6 +819,10 @@ def register_subagents(
             else inherited_condenser_model
         )
 
+        from openhands.sdk.subagent import registry as _subagent_registry
+
+        with _subagent_registry._registry_lock:
+            _subagent_registry._agent_factories.pop(name, None)
         register_agent(
             name=name,
             factory_func=_make_factory(

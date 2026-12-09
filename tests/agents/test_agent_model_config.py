@@ -655,3 +655,31 @@ def test_subagent_factory_receives_its_direct_mcp_servers(monkeypatch):
             }
         }
     ]
+
+
+def test_register_subagents_is_idempotent(monkeypatch):
+    from openhands.sdk.subagent import registry as subagent_registry
+
+    monkeypatch.setattr(subagent_registry, "_agent_factories", {})
+    config = _subagent_config([
+        {"name": "default", "description": "first", "system_prompt": "default_prompt.j2"}
+    ])
+    register_subagents(
+        project_root="/workspace",
+        subagent_factory=lambda **kwargs: Agent(llm=kwargs["llm"], tools=[]),
+        agent_config=config,
+        role="cosolver",
+        package_root=agents_module.Path("/workspace"),
+    )
+    updated = _subagent_config([
+        {"name": "default", "description": "second", "system_prompt": "default_prompt.j2"}
+    ])
+    register_subagents(
+        project_root="/workspace",
+        subagent_factory=lambda **kwargs: Agent(llm=kwargs["llm"], tools=[]),
+        agent_config=updated,
+        role="cosolver",
+        package_root=agents_module.Path("/workspace"),
+    )
+
+    assert subagent_registry._agent_factories["default"].description == "second"

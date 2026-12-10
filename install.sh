@@ -70,7 +70,8 @@ esac
 
 git submodule update --init --recursive
 uv sync --locked --extra proxy
-export PATH="$PWD/.venv/bin:$PATH"
+export VIRTUAL_ENV="$PWD/.venv"
+export PATH="$VIRTUAL_ENV/bin:$PATH"
 sh_cli=.venv/bin/sciencehands
 export SCIENCEHANDS_GITHUB_HOST="$host" GH_HOST="$host"
 echo "LiteLLM: use an existing proxy, or set up a new local proxy?"

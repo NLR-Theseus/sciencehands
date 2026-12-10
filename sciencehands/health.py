@@ -323,8 +323,7 @@ def installed_team_models(package: Path) -> List[str]:
         cfg = yaml.safe_load(path.read_text())
         if not isinstance(cfg, dict):
             raise ValueError(f"{path}: expected a role configuration mapping")
-        for profile in ("default", "default_no_docker"):
-            collect(cfg.get(profile, {}), path)
+        collect(cfg.get("default", {}), path)
         for child in cfg.get(f"{role}_subagents", []):
             collect(child, path)
         if role == active.get("role"):

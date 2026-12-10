@@ -562,9 +562,10 @@ def main() -> int:
         )
     finally:
         # Phase 3: deterministic teardown policy based on cleanup_mode.
+        has_failures = status != "passed" or any(not a.passed for a in assertions)
         should_cleanup = (
             args.cleanup_mode == "always"
-            or (args.cleanup_mode == "on-failure" and status != "passed")
+            or (args.cleanup_mode == "on-failure" and has_failures)
         )
         if should_cleanup:
             for comment_id in created_comment_ids:

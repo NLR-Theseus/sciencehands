@@ -218,27 +218,27 @@ def _ensure_hpc_overlay():
             f"HPC MCP server not found at {HPC_SOURCE} and installer missing at "
             f"{INSTALLER_SCRIPT}; initialize third_party/sciencehands-awesome-contrib first"
         )
-    subprocess.run(
-        [
-            sys.executable,
-            str(INSTALLER_SCRIPT),
-            "--variation",
-            HPC_OVERLAY_VARIATION,
-            "--sciencehands-root",
-            str(base_runner.paths.PACKAGE_ROOT),
-        ],
-        check=True,
-        capture_output=True,
-        text=True,
-        timeout=300,
-    )
-    assert (HPC_SOURCE / "mcp_server.py").is_file(), (
-        f"Unpacking {HPC_OVERLAY_VARIATION} did not produce {HPC_SOURCE / 'mcp_server.py'}"
-    )
     try:
+        subprocess.run(
+            [
+                sys.executable,
+                str(INSTALLER_SCRIPT),
+                "--variation",
+                HPC_OVERLAY_VARIATION,
+                "--sciencehands-root",
+                str(base_runner.paths.PACKAGE_ROOT),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        assert (HPC_SOURCE / "mcp_server.py").is_file(), (
+            f"Unpacking {HPC_OVERLAY_VARIATION} did not produce {HPC_SOURCE / 'mcp_server.py'}"
+        )
         yield
     finally:
-        subprocess.run(
+        restore = subprocess.run(
             [
                 sys.executable,
                 str(INSTALLER_SCRIPT),
@@ -251,6 +251,11 @@ def _ensure_hpc_overlay():
             text=True,
             timeout=300,
         )
+        if restore.returncode != 0:
+            raise AssertionError(
+                f"unpack_sciencehands.py --restore failed (rc={restore.returncode}): "
+                f"{restore.stderr.strip() or restore.stdout.strip()}"
+            )
 
 
 @contextmanager

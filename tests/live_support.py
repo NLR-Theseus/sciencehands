@@ -32,14 +32,20 @@ DEFAULT_LIVE_GH_DESTRUCTIVE_REPO = (
 )
 DEFAULT_LIVE_GH_ISSUE = "70"
 _PRIVATE_DEFAULT_REPOS = {DEFAULT_LIVE_GH_REPO, DEFAULT_LIVE_GH_DESTRUCTIVE_REPO}
-_LIVE_ENV_DEFAULTS = {
+_LIVE_REPO_DEFAULTS = {
     "SCIENCEHANDS_LIVE_GH_REPO": DEFAULT_LIVE_GH_REPO,
-    "SCIENCEHANDS_LIVE_GH_ISSUE": DEFAULT_LIVE_GH_ISSUE,
     "SCIENCEHANDS_LIVE_RESET_REPO": DEFAULT_LIVE_GH_DESTRUCTIVE_REPO,
     "SCIENCEHANDS_LIVE_GH_SECOND_REPO": DEFAULT_LIVE_GH_DESTRUCTIVE_REPO,
     "REPO": DEFAULT_LIVE_GH_REPO,
 }
 _REPO_ACCESS_CACHE: dict[str, bool] = {}
+_DEFAULTED_LIVE_ENV_KEYS: list[str] = []
+
+
+def restore_defaulted_live_env() -> None:
+    """Undo any live-test env defaults applied by require_live_environment."""
+    while _DEFAULTED_LIVE_ENV_KEYS:
+        os.environ.pop(_DEFAULTED_LIVE_ENV_KEYS.pop(), None)
 
 
 def ensure_live_repo_accessible(repo: str) -> None:
@@ -135,17 +141,35 @@ def without_active_team_overlay():
 def require_live_environment(
     names: tuple[str, ...], *, executables: tuple[str, ...] = ("docker", "tmux")
 ) -> None:
-    defaulted_repos: list[str] = []
+    resolved_defaults: dict[str, str] = {}
     for name in names:
-        if name in _LIVE_ENV_DEFAULTS and not os.environ.get(name):
-            os.environ[name] = _LIVE_ENV_DEFAULTS[name]
-            if _LIVE_ENV_DEFAULTS[name] in _PRIVATE_DEFAULT_REPOS:
-                defaulted_repos.append(_LIVE_ENV_DEFAULTS[name])
-    missing = [name for name in names if not os.environ.get(name)]
+        if name in _LIVE_REPO_DEFAULTS and not os.environ.get(name):
+            resolved_defaults[name] = _LIVE_REPO_DEFAULTS[name]
+    if "SCIENCEHANDS_LIVE_GH_ISSUE" in names and not os.environ.get("SCIENCEHANDS_LIVE_GH_ISSUE"):
+        effective_repo = (
+            os.environ.get("SCIENCEHANDS_LIVE_GH_REPO")
+            or resolved_defaults.get("SCIENCEHANDS_LIVE_GH_REPO")
+        )
+        if effective_repo == DEFAULT_LIVE_GH_REPO:
+            resolved_defaults["SCIENCEHANDS_LIVE_GH_ISSUE"] = DEFAULT_LIVE_GH_ISSUE
+
+    missing = [
+        name for name in names
+        if not os.environ.get(name) and name not in resolved_defaults
+    ]
     if missing:
         pytest.skip("Live test requires: " + ", ".join(missing))
-    for repo in defaulted_repos:
-        ensure_live_repo_accessible(repo)
+
+    for name in names:
+        if name in _LIVE_REPO_DEFAULTS:
+            repo = os.environ.get(name) or resolved_defaults.get(name, "")
+            if repo in _PRIVATE_DEFAULT_REPOS:
+                ensure_live_repo_accessible(repo)
+
+    for name, value in resolved_defaults.items():
+        os.environ[name] = value
+        _DEFAULTED_LIVE_ENV_KEYS.append(name)
+
     for executable in executables:
         assert shutil.which(executable), f"{executable} is required"
     if "docker" in executables:
@@ -182,11 +206,14 @@ def leftover_resources(tmp_path: Path) -> list[str]:
     leftovers = [f"container {cid[:12]}" for cid in sorted(containers_mounting(tmp_path))]
     runs = tmp_path / "runs"
     workspaces = [p for p in runs.iterdir() if p.is_dir()] if runs.is_dir() else []
-    tmux = subprocess.run(
-        ["tmux", "list-sessions", "-F", "#{session_name}"],
-        capture_output=True, text=True, timeout=30,
-    )
-    tmux_names = set(tmux.stdout.split()) if tmux.returncode == 0 else set()
+    tmux_names: set[str] = set()
+    if shutil.which("tmux"):
+        tmux = subprocess.run(
+            ["tmux", "list-sessions", "-F", "#{session_name}"],
+            capture_output=True, text=True, timeout=30,
+        )
+        if tmux.returncode == 0:
+            tmux_names = set(tmux.stdout.split())
     for workspace in workspaces:
         if runner_lock.runner_alive(workspace):
             leftovers.append(f"runner {workspace.name}")

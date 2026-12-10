@@ -40,6 +40,7 @@ def run_test(server_image: str, port: int, ws: Path, monkeypatch: pytest.MonkeyP
     session_key = "sh_cosolver_o__r__issue_persist_e2e"
 
     for k in ("OH_CONVERSATIONS_PATH", "OH_SECRET_KEY"):
+        monkeypatch.setenv(k, "")
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("SCIENCEHANDS_PERSIST_CONVERSATIONS", "1")
 

@@ -189,6 +189,17 @@ def isolated_subagent_registry() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def restored_live_env_defaults() -> Iterator[None]:
+    """Undo any live-test env defaults applied by live_support.require_live_environment."""
+    import sys
+
+    yield
+    mod = sys.modules.get("tests.live_support")
+    if mod is not None:
+        mod.restore_defaulted_live_env()
+
+
+@pytest.fixture(autouse=True)
 def isolated_session_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point the registry readers at a scratch file.
 

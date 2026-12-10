@@ -9,6 +9,7 @@ Run:
 
 import os
 from pathlib import Path
+import subprocess
 from urllib.parse import urlsplit, urlunsplit
 
 import pytest
@@ -69,11 +70,18 @@ def run_smoke(
         workspace_root = sciencehands_dir / "tests" / "workspace"
         workspace_root.mkdir(parents=True, exist_ok=True)
         # clone into the empty test repo
-        if not (workspace_root / "empty-project-repo").exists():
-            os.system(
-                f"git clone https://github.com/NLR-Theseus/empty-project-repo {workspace_root / 'empty-project-repo'}"
+        repo_dir = workspace_root / "empty-project-repo"
+        if not repo_dir.exists():
+            subprocess.run(
+                [
+                    "git",
+                    "clone",
+                    "https://github.com/NLR-Theseus/empty-project-repo",
+                    str(repo_dir),
+                ],
+                check=True,
             )
-        resolved_project_root = str(workspace_root / "empty-project-repo")
+        resolved_project_root = str(repo_dir)
     else:
         resolved_project_root = project_root
     monkeypatch.setenv("PROJECT_ROOT", resolved_project_root)

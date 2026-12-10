@@ -643,6 +643,7 @@ def test_conversation_persistence(tmp_path, monkeypatch):
     from sciencehands.app.base_runner import _conversation_persistence
 
     for k in ("SCIENCEHANDS_PERSIST_CONVERSATIONS", "OH_CONVERSATIONS_PATH", "OH_SECRET_KEY"):
+        monkeypatch.setenv(k, "")
         monkeypatch.delenv(k, raising=False)
 
     ws = tmp_path / "persist1"

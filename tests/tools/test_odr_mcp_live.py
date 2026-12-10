@@ -102,7 +102,9 @@ def verify_accounting(conversation, workspace, output: Path) -> None:
         f"odr:{conversation.id}:{model}" for model in usage.by_model
     }
     assert set(rows) == expected_ids, (set(rows), expected_ids)
-    unpriced_aliases: set[str] = set()
+    from litellm.exceptions import BadRequestError, NotFoundError
+
+    unpriced_models: list[str] = []
     for model, tokens in usage.by_model.items():
         key = f"odr:{conversation.id}:{model}"
         row = rows[key]
@@ -114,8 +116,8 @@ def verify_accounting(conversation, workspace, output: Path) -> None:
         alias = model.removeprefix("litellm_proxy/").removeprefix("openai:")
         try:
             expected_cost = _price_usage(alias, tokens, conversation.agent.llm)
-        except Exception:
-            unpriced_aliases.add(alias)
+        except (BadRequestError, NotFoundError, ValueError):
+            unpriced_models.append(model)
             expected_cost = 0.0
         else:
             assert expected_cost > 0
@@ -125,14 +127,14 @@ def verify_accounting(conversation, workspace, output: Path) -> None:
         )
         assert [item.response_id for item in row.token_usages] == [observation.odr_call_id]
 
-    if unpriced_aliases:
-        for warning in observation.accounting_warnings:
-            assert any(
-                warning.startswith(f"ODR cost unavailable for {alias};")
-                for alias in unpriced_aliases
-            ), observation.accounting_warnings
-    else:
-        assert not observation.accounting_warnings, observation.accounting_warnings
+    assert len(observation.accounting_warnings) == len(unpriced_models), (
+        observation.accounting_warnings, unpriced_models
+    )
+    for model in unpriced_models:
+        assert any(
+            warning.startswith(f"ODR cost unavailable for {model};")
+            for warning in observation.accounting_warnings
+        ), (model, observation.accounting_warnings)
 
     for field in (*TOKEN_FIELDS, "cost"):
         expected = sum(row[field] for row in snapshot["per_llm"].values())

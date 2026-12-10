@@ -106,7 +106,7 @@ def run_smoke(
 
     secrets_file = tmp_path / "secrets.env"
     secrets_file.write_text("", encoding="utf-8")
-    secrets_file.chmod(0o600)
+    secrets_file.chmod(0o644)
 
     mount_dir = f"{sciencehands_dir}/thes_mcp:/workspace/thes_mcp"
     secrets_dir = f"{secrets_file}:/run/secrets/secrets.env:ro"

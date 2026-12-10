@@ -205,7 +205,7 @@ def run_test(
 
     secrets_file = tmp_path / "secrets.env"
     secrets_file.write_text("", encoding="utf-8")
-    secrets_file.chmod(0o600)
+    secrets_file.chmod(0o644)
 
     # --- Volumes (aligned with production runner mounts) ---
     system_prompt_dir = (

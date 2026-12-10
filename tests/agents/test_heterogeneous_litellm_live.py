@@ -80,6 +80,11 @@ def _assert_live_completion(llm: LLM) -> None:
 
 
 def test_live_heterogeneous_team_routes_to_both_litellm_models(monkeypatch):
+    if COADVISOR_MODEL == OTHER_AGENT_MODEL:
+        pytest.skip(
+            "Set distinct SCIENCEHANDS_LIVE_COADVISOR_MODEL and "
+            "SCIENCEHANDS_LIVE_OTHER_MODEL to exercise heterogeneous routing"
+        )
     template = _live_template_llm()
 
     coadvisor_config = load_yaml(CONFIG_ROOT / "coadvisor" / "default.yaml")

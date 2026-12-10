@@ -48,6 +48,7 @@ from tests.live_support import (
     wait_for_prompt,
     wait_for_runner_status,
     wait_until,
+    without_active_team_overlay,
 )
 
 
@@ -112,6 +113,7 @@ def test_live_stop_reset_and_resume(
         (tmp_path / "runs" / sid / "launch.sh").unlink(missing_ok=True)
 
     with ExitStack() as cleanup:
+        cleanup.enter_context(without_active_team_overlay())
         cleanup.callback(restore_tmp_path_ownership, tmp_path)
         cleanup.callback(cleanup_session)
         daemon = LiveDaemon.launch(tmp_path, repo)
@@ -247,6 +249,7 @@ def test_live_pause_resume_retains_session_and_hard_resume_keeps_history(
         (tmp_path / "runs" / sid / "launch.sh").unlink(missing_ok=True)
 
     with ExitStack() as cleanup:
+        cleanup.enter_context(without_active_team_overlay())
         cleanup.callback(restore_tmp_path_ownership, tmp_path)
         cleanup.callback(cleanup_session)
         daemon = LiveDaemon.launch(tmp_path, repo)
@@ -1012,6 +1015,7 @@ def test_live_closed_cosolver_issue_is_not_replayed_after_reset_and_resume(
         (tmp_path / "runs" / sid / "launch.sh").unlink(missing_ok=True)
 
     with ExitStack() as cleanup:
+        cleanup.enter_context(without_active_team_overlay())
         cleanup.callback(restore_tmp_path_ownership, tmp_path)
         cleanup.callback(reopen_issue)
         cleanup.callback(cleanup_session)

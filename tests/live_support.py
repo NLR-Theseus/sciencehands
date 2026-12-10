@@ -118,6 +118,20 @@ def temporary_environment(**values: str | None):
                 os.environ[key] = value
 
 
+@contextmanager
+def without_active_team_overlay():
+    """Temporarily hide sciencehands/_active_team.json so default.yaml is used."""
+    active_team = ROOT / "sciencehands" / "_active_team.json"
+    saved = active_team.read_bytes() if active_team.is_file() else None
+    if saved is not None:
+        active_team.unlink(missing_ok=True)
+    try:
+        yield
+    finally:
+        if saved is not None:
+            active_team.write_bytes(saved)
+
+
 def require_live_environment(
     names: tuple[str, ...], *, executables: tuple[str, ...] = ("docker", "tmux")
 ) -> None:

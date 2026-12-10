@@ -170,6 +170,25 @@ def isolated_team_env(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def isolated_subagent_registry() -> Iterator[None]:
+    """Restore OpenHands's process-global subagent registry after each test."""
+    import sys
+
+    mod = sys.modules.get("openhands.sdk.subagent.registry")
+    before = None
+    if mod is not None:
+        with mod._registry_lock:
+            before = dict(mod._agent_factories)
+    yield
+    mod = sys.modules.get("openhands.sdk.subagent.registry")
+    if mod is not None:
+        with mod._registry_lock:
+            mod._agent_factories.clear()
+            if before is not None:
+                mod._agent_factories.update(before)
+
+
+@pytest.fixture(autouse=True)
 def isolated_session_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point the registry readers at a scratch file.
 

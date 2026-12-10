@@ -22,9 +22,6 @@ With the prerequisites installed, run this in the directory
 where you want the new `sh/` checkout. `--repo` is the repository the agents
 will work on, **not** the repository the installer clones.
 
-Once the installer is public on `main`, download it without credentials using `curl`.
-Run it with Bash, not `sh`. Setup still uses your `gh` login for the target repository.
-
 ```bash
 set -o pipefail
 curl -fsSL --proto '=https' --proto-redir '=https' \
@@ -32,7 +29,8 @@ curl -fsSL --proto '=https' --proto-redir '=https' \
   bash -s -- --repo OWNER/REPO
 ```
 
-This uses your GitHub CLI login to download the installer. Run it in a terminal so you can answer the prompts. It refuses to overwrite an existing `sh/`. If you've already cloned ScienceHands, skip the download and run the checkout's installer:
+The installer will run in a terminal so you can answer the prompts. It refuses to overwrite an existing `sh/`.
+If you've already cloned ScienceHands, skip the download and run the checkout's installer:
 
 ```bash
 ./install.sh --repo OWNER/REPO

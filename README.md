@@ -30,8 +30,7 @@ One team lead self-hosts the ScienceHands runtime on a server or laptop they tru
 ## Quickstart
 
 With Git, Docker, tmux, [uv](https://docs.astral.sh/uv/), an LLM provider, and `gh`
-logged in to your target repository's host, run the guided installer in a terminal.
-Once the installer is public on `main`, use:
+logged in to your target repository's host, run a guided installer in a terminal:
 
 ```bash
 set -o pipefail

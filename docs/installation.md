@@ -4,7 +4,21 @@ This page takes you from a fresh clone to the first agent reply on a GitHub issu
 You run ScienceHands on your own machine. It watches one repository and answers there as
 a GitHub App.
 
-**Guided setup:** Install the prerequisites below and run this in the directory
+## What you need
+
+- **Docker**, [installed](https://docs.docker.com/get-started/get-docker/) and running. Agent sessions run in containers.
+- **tmux**. Each agent session runs in its own tmux session.
+  See [Installing tmux](https://github.com/tmux/tmux/wiki/installing).
+- **GitHub CLI** (`gh`), logged in with `gh auth login`.
+  See the [installation guide](https://github.com/cli/cli#installation).
+- **uv**. See the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/).
+- **An LLM provider** that LiteLLM can reach, such as OpenAI, Anthropic or AWS Bedrock,
+  and its API key.
+- **A GitHub repository** you administer, to try it on.
+
+## Guided setup
+
+With the prerequisites installed, run this in the directory
 where you want the new `sh/` checkout. `--repo` is the repository the agents
 will work on, **not** the repository the installer clones.
 
@@ -18,19 +32,7 @@ curl -fsSL --proto '=https' --proto-redir '=https' \
   bash -s -- --repo OWNER/REPO
 ```
 
-For an internal ScienceHands repository, use the authenticated download instead:
-
-```bash
-set -o pipefail
-gh api --hostname github.com -H 'Accept: application/vnd.github.raw+json' \
-  repos/NLR-Theseus/sciencehands/contents/install.sh |
-  bash -s -- --repo OWNER/REPO
-```
-
-This uses your GitHub CLI login to download the installer, including when
-ScienceHands is internal. Run it in a terminal so you can answer the prompts.
-It refuses to overwrite an existing `sh/`. If you've already cloned ScienceHands,
-skip the download and run the checkout's installer:
+This uses your GitHub CLI login to download the installer. Run it in a terminal so you can answer the prompts. It refuses to overwrite an existing `sh/`. If you've already cloned ScienceHands, skip the download and run the checkout's installer:
 
 ```bash
 ./install.sh --repo OWNER/REPO
@@ -50,29 +52,12 @@ ready for `init` and use an Enterprise-capable agent-server image (see
 [GitHub Enterprise Server](github-app.md#github-enterprise-server)).
 The installer checks Discussions using your active `gh` login. If they're off and you
 have admin access, it asks before enabling them; if they're already on, it changes nothing.
-After installing dependencies, choose **existing** (the default) to reuse a running proxy.
-Enter its config file path to save `SCIENCEHANDS_LITELLM_CONFIG` for `init` and `doctor`,
-or press Enter to leave the setting unchanged if you don't have the file. This does
-not start a proxy or change its endpoint; `LLM_BASE_URL` is configured in `init`.
-Choose **new** to prepare a local config from the example if needed, review it, and
-launch the proxy in tmux. The installer then walks you through App setup and `init`,
-and offers to start the daemon.
-Provider configuration, browser approvals, and merging the setup PR remain yours.
+
 To run the steps individually, follow the guide below.
 
-## 1. What you need
+## Manual Installation
 
-- **Docker**, [installed](https://docs.docker.com/get-started/get-docker/) and running. Agent sessions run in containers.
-- **tmux**. Each agent session runs in its own tmux session.
-  See [Installing tmux](https://github.com/tmux/tmux/wiki/installing).
-- **GitHub CLI** (`gh`), logged in with `gh auth login`.
-  See the [installation guide](https://github.com/cli/cli#installation).
-- **uv**. See the [uv installation guide](https://docs.astral.sh/uv/getting-started/installation/).
-- **An LLM provider** that LiteLLM can reach, such as OpenAI, Anthropic or AWS Bedrock,
-  and its API key.
-- **A GitHub repository** you administer, to try it on.
-
-## 2. Install ScienceHands
+### 1. Install ScienceHands
 
 Clone the repository with its submodules. They hold the Open Deep Research MCP server
 (`thes_mcp/third_party/odr`) and the community-contributed agent teams
@@ -99,7 +84,7 @@ source .venv/bin/activate
 This installs ScienceHands and the LiteLLM proxy in `.venv` using the versions in
 `uv.lock`. Include `--extra proxy` on future syncs to keep the proxy dependencies installed.
 
-## 3. Start the LiteLLM proxy
+### 2. Start the LiteLLM proxy
 
 ScienceHands sends every LLM request through a local [LiteLLM](https://docs.litellm.ai/)
 proxy, which holds your provider keys.
@@ -163,7 +148,7 @@ It listens on port 4000. If it fails with `Name or service not known`, add
     anywhere, so use one you can revoke, ideally with a spending limit.
 
 
-## 4. Get a GitHub App
+### 3. Get a GitHub App
 
 ScienceHands acts on GitHub as a dedicated GitHub App (personal access tokens are not supported).
 
@@ -179,7 +164,7 @@ ScienceHands acts on GitHub as a dedicated GitHub App (personal access tokens ar
 
 See [Set up the GitHub App](github-app.md) for full details, required permissions, and manual registration.
 
-## 5. Prepare the repository (1-click)
+### 4. Prepare the repository (1-click)
 
 Enable **Settings → General → Features → Discussions**, or run
 `gh repo edit OWNER/REPO --enable-discussions` as a repository administrator.
@@ -212,7 +197,7 @@ Enable **Settings → General → Features → Discussions**, or run
     [Ruleset bypass automation](github-app.md#ruleset-bypass-automation) if you need to reuse an
     existing renderer App or configure secrets/bypass rules by hand.
 
-## 6. Interactively configure local runtime environment and check
+### 5. Interactively configure local runtime environment and check
 
 Run the interactive setup once:
 
@@ -236,7 +221,7 @@ To re-run the health checks later without changing settings, use
 [Settings and `sciencehands start`](app.md#settings-and-sciencehands-start) for how the
 settings files, precedence, and `sciencehands config` work.
 
-## 7. Start and say hello
+### 6. Start and say hello
 
 ```bash
 sciencehands start --repo OWNER/REPO

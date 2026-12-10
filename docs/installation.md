@@ -50,6 +50,9 @@ ready for `init` and use an Enterprise-capable agent-server image (see
 [GitHub Enterprise Server](github-app.md#github-enterprise-server)).
 The installer checks Discussions using your active `gh` login. If they're off and you
 have admin access, it asks before enabling them; if they're already on, it changes nothing.
+When creating or joining an App, the installer uses the newly saved settings for the
+rest of its run, even if those settings were exported in the launching shell. It cannot
+change the parent shell; unset or update those exports before starting ScienceHands later.
 
 To run the steps individually, follow the guide below.
 
@@ -175,10 +178,14 @@ Enable **Settings → General → Features → Discussions**, or run
 ??? note "Reuse or create the Team Renderer App"
 
     To reuse an existing renderer, answer **No** to creating a new one. If its
-    installation already covers your repo, leave the installation ID blank. If the
+    App ID is not already configured, enter it when prompted. This is the App ID,
+    not the installation ID; find it on the App's settings page or with
+    `gh api apps/RENDERER_SLUG --jq .id`. If its installation already covers your
+    repo, leave the installation ID blank. If the
     installation covers only selected repos and yours isn't included, enter the
     **installation ID** from the renderer's **Configure** URL (not the App ID).
     The installer asks before granting that installation access to the named repo.
+    If you decline, it warns that team updates may fail and asks whether to continue.
     If your account can't grant access, ask the installation owner to add the repo.
     If the App exists but isn't installed on the account yet, install the existing App
     through GitHub instead. Separately, make sure the repo can access the

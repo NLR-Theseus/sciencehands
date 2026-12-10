@@ -2,8 +2,8 @@
 set -euo pipefail
 
 usage() {
-    echo "Usage: bash install.sh --repo OWNER/REPO [--host HOSTNAME] [--org APP_OWNER] [--branch BRANCH_OR_TAG]"
-    echo "A standalone installer clones ScienceHands into ./sh. Inside a checkout, run its own ./install.sh."
+    echo "Usage: bash install.sh --repo OWNER/REPO [--host HOSTNAME] [--org APP_OWNER]"
+    echo "A standalone installer clones ScienceHands main into ./sh. Inside a checkout, run its own ./install.sh."
     echo "--host selects the GitHub server (default: github.com). --org selects the owner of any Apps you create."
 }
 die() { echo "install: $*" >&2; exit 1; }
@@ -18,13 +18,12 @@ confirm() {
 
 # Parse the whole installer before executing it when streamed to bash -s.
 main() {
-repo= org= branch= host=github.com
+repo= org= host=github.com
 while (($#)); do
     case "$1" in
         --repo) repo=${2:?Missing --repo value}; shift 2 ;;
         --host) host=${2:?Missing --host value}; shift 2 ;;
         --org) org=${2:?Missing --org value}; shift 2 ;;
-        --branch) branch=${2:?Missing --branch value}; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) usage >&2; die "Unknown argument: $1" ;;
     esac
@@ -44,13 +43,10 @@ if [[ -n ${BASH_SOURCE[0]:-} ]]; then
     script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 fi
 if [[ -n $script_dir && -e $script_dir/.git && -f $script_dir/sciencehands/settings.py && -f $script_dir/uv.lock ]]; then
-    [[ -z $branch ]] || die "--branch only applies to a new clone; select your branch in the checkout."
     cd -- "$script_dir"
 else
     [[ ! -e sh && ! -L sh ]] || die "$PWD/sh already exists; run its install.sh if it is your ScienceHands checkout, or choose another directory."
-    clone_args=(https://github.com/NLR-Theseus/sciencehands.git ./sh)
-    if [[ -n $branch ]]; then clone_args+=(-- --branch "$branch"); fi
-    gh repo clone "${clone_args[@]}"
+    gh repo clone https://github.com/NLR-Theseus/sciencehands.git ./sh -- --branch main
     cd -- ./sh
 fi
 target="$host/$repo"
@@ -127,6 +123,9 @@ ask "GitHub App: create, join, or existing (already configured)?"
 case "$answer" in
     create)
         create_app
+        unset SCIENCEHANDS_GH_APP_CLIENT_ID SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH \
+            SCIENCEHANDS_APP_SLUG SCIENCEHANDS_GH_APP_INSTALLATION_ID
+        echo "Using the new App settings for this installer run; your parent shell is unchanged."
         confirm "Have you installed the App on $target using the browser link?" ||
             die "Install the App before continuing; select existing when rerunning."
         ;;
@@ -134,7 +133,7 @@ case "$answer" in
         ask "Path to team's env file [default: ~/.team-app.env]"
         shared=${answer:-"$HOME/.team-app.env"}
         # join uses the host in the shared file, not the environment.
-        shared_host=$(.venv/bin/python - "$shared" <<'PY'
+        shared_info=$(.venv/bin/python - "$shared" <<'PY'
 import sys
 from pathlib import Path
 from sciencehands.github_host import HOST_ENV, normalize_host
@@ -143,12 +142,21 @@ from sciencehands.settings import read_env_file
 path = Path(sys.argv[1]).expanduser()
 if not path.is_file():
     sys.exit(f"No shared settings file at {path}")
-print(normalize_host(read_env_file(path).get(HOST_ENV)))
+values = read_env_file(path)
+print(normalize_host(values.get(HOST_ENV)),
+      int(bool(values.get("SCIENCEHANDS_TEAM_RUNS_ON"))),
+      int(bool(values.get("SCIENCEHANDS_TEAM_RENDER_APP_ID"))))
 PY
         )
+        read -r shared_host shared_runner shared_renderer <<< "$shared_info"
         [[ $shared_host == "$host" ]] || die "Shared App settings are for $shared_host, not $host."
         ask "Path to private key (.pem):"
         "$sh_cli" github-app join "$shared" --key "$answer"
+        unset SCIENCEHANDS_GH_APP_CLIENT_ID SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH \
+            SCIENCEHANDS_APP_SLUG SCIENCEHANDS_GH_APP_INSTALLATION_ID
+        if [[ $shared_runner == 1 ]]; then unset SCIENCEHANDS_TEAM_RUNS_ON; fi
+        if [[ $shared_renderer == 1 ]]; then unset SCIENCEHANDS_TEAM_RENDER_APP_ID; fi
+        echo "Using the joined App settings for this installer run; your parent shell is unchanged."
         ;;
     existing)
         confirm "Are the already configured App credentials for $host?" ||
@@ -160,7 +168,21 @@ esac
 echo "Using an existing Team Renderer App? Press Enter to skip creation."
 if confirm "Create and provision a NEW Team Renderer App for $target?"; then
     create_app --renderer --repo "$repo"
+    unset SCIENCEHANDS_TEAM_RENDER_APP_ID
+    echo "Using the new renderer App ID for this installer run; your parent shell is unchanged."
 else
+    render_app_id=$(.venv/bin/python - <<'PY'
+from sciencehands import settings
+
+value = settings.resolve().values.get("SCIENCEHANDS_TEAM_RENDER_APP_ID")
+print(value.value if value else "")
+PY
+    )
+    if [[ -z $render_app_id ]]; then
+        ask "Existing renderer App ID (not the installation ID):"
+        [[ $answer =~ ^[1-9][0-9]*$ ]] || die "Expected a numeric renderer App ID."
+        "$sh_cli" config set SCIENCEHANDS_TEAM_RENDER_APP_ID "$answer"
+    fi
     echo "If the renderer already covers $target, leave the next prompt blank."
     echo "If it covers only selected repos, open its Configure page and use the installation ID at the end of the URL (not the App ID)."
     echo "If it hasn't been installed on the account yet, install the existing App on $target in GitHub first."
@@ -175,6 +197,10 @@ else
                 "user/installations/$installation_id/repositories/$repo_id" ||
                 die "Could not add $target. Ask the installation owner to add it on the renderer's Configure page."
             echo "GitHub accepted the repository grant."
+        else
+            echo "Warning: the renderer may be unable to update team files unless it already has access or someone grants it later." >&2
+            confirm "Continue without granting renderer access?" ||
+                die "Setup stopped. Grant the renderer access before rerunning, or confirm to continue without it."
         fi
     fi
     echo "Separately, ensure $target can access the TEAM_RENDER_APP_ID and TEAM_RENDER_APP_PRIVATE_KEY Actions secrets."

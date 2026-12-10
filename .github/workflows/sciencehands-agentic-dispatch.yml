@@ -42,7 +42,7 @@ on:
       staging_target_number:
         description: Target issue/PR number
         required: false
-        default: "1"
+        default: "70"
         type: string
       staging_discussion_target:
         description: Optional discussion number hint
@@ -236,7 +236,7 @@ jobs:
             --target-surface "${{ github.event.inputs.target_surface || 'issue' }}" \
             --dry-run "${{ github.event.inputs.dry_run || 'true' }}" \
             --staging-repo "${{ github.event.inputs.staging_repo || vars.SCIENCEHANDS_STAGING_REPO }}" \
-            --staging-target-number "${{ github.event.inputs.staging_target_number || '1' }}" \
+            --staging-target-number "${{ github.event.inputs.staging_target_number || '70' }}" \
             --staging-discussion-target "${{ github.event.inputs.staging_discussion_target || '' }}" \
             --cleanup-mode "${{ github.event.inputs.cleanup_mode || 'always' }}" \
             --output-dir "$OUT_DIR"

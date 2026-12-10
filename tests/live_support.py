@@ -22,15 +22,57 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "sciencehands" / "app" / "base_runner.py"
 DEFAULT_DOCKER_LLM_BASE_URL = "http://host.docker.internal:4000/v1"
-# Dedicated sandbox repo + open test issue for live GitHub integration tests.
-# Override via SCIENCEHANDS_LIVE_GH_REPO / SCIENCEHANDS_LIVE_GH_ISSUE.
+# Dedicated private sandbox repos + open test issue for live GitHub integration
+# tests. Override via SCIENCEHANDS_LIVE_GH_REPO / SCIENCEHANDS_LIVE_GH_ISSUE /
+# SCIENCEHANDS_LIVE_RESET_REPO / SCIENCEHANDS_LIVE_GH_SECOND_REPO. Contributors
+# outside NLR-Theseus without access to these private repos skip cleanly.
 DEFAULT_LIVE_GH_REPO = "NLR-Theseus/sciencehands-github-integration-tests"
-DEFAULT_LIVE_GH_ISSUE = "1"
+DEFAULT_LIVE_GH_DESTRUCTIVE_REPO = (
+    "NLR-Theseus/sciencehands-github-integration-tests-destructive"
+)
+DEFAULT_LIVE_GH_ISSUE = "70"
+_PRIVATE_DEFAULT_REPOS = {DEFAULT_LIVE_GH_REPO, DEFAULT_LIVE_GH_DESTRUCTIVE_REPO}
 _LIVE_ENV_DEFAULTS = {
     "SCIENCEHANDS_LIVE_GH_REPO": DEFAULT_LIVE_GH_REPO,
     "SCIENCEHANDS_LIVE_GH_ISSUE": DEFAULT_LIVE_GH_ISSUE,
+    "SCIENCEHANDS_LIVE_RESET_REPO": DEFAULT_LIVE_GH_DESTRUCTIVE_REPO,
+    "SCIENCEHANDS_LIVE_GH_SECOND_REPO": DEFAULT_LIVE_GH_DESTRUCTIVE_REPO,
     "REPO": DEFAULT_LIVE_GH_REPO,
 }
+_REPO_ACCESS_CACHE: dict[str, bool] = {}
+
+
+def ensure_live_repo_accessible(repo: str) -> None:
+    """Skip cleanly when a default private NLR-Theseus sandbox repo is unreachable."""
+    if repo not in _PRIVATE_DEFAULT_REPOS:
+        return
+    accessible = _REPO_ACCESS_CACHE.get(repo)
+    if accessible is None:
+        import requests
+        from sciencehands import github_host as ghhost
+
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        if not token:
+            accessible = False
+        else:
+            try:
+                resp = requests.get(
+                    f"{ghhost.api_base()}/repos/{repo}",
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Accept": "application/vnd.github+json",
+                    },
+                    timeout=15,
+                )
+                accessible = resp.status_code == 200
+            except requests.RequestException:
+                accessible = False
+        _REPO_ACCESS_CACHE[repo] = accessible
+    if not accessible:
+        pytest.skip(
+            f"No access to private default test repo {repo}; set "
+            "SCIENCEHANDS_LIVE_GH_REPO / SCIENCEHANDS_LIVE_RESET_REPO to your own test repo"
+        )
 
 
 def validate_llm_base_url(value: str) -> str:
@@ -79,12 +121,17 @@ def temporary_environment(**values: str | None):
 def require_live_environment(
     names: tuple[str, ...], *, executables: tuple[str, ...] = ("docker", "tmux")
 ) -> None:
+    defaulted_repos: list[str] = []
     for name in names:
         if name in _LIVE_ENV_DEFAULTS and not os.environ.get(name):
             os.environ[name] = _LIVE_ENV_DEFAULTS[name]
+            if _LIVE_ENV_DEFAULTS[name] in _PRIVATE_DEFAULT_REPOS:
+                defaulted_repos.append(_LIVE_ENV_DEFAULTS[name])
     missing = [name for name in names if not os.environ.get(name)]
     if missing:
         pytest.skip("Live test requires: " + ", ".join(missing))
+    for repo in defaulted_repos:
+        ensure_live_repo_accessible(repo)
     for executable in executables:
         assert shutil.which(executable), f"{executable} is required"
     if "docker" in executables:

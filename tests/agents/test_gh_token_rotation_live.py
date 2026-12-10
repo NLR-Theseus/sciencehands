@@ -11,7 +11,7 @@ import pytest
 import requests
 
 from sciencehands.app.gh_app_auth import InstallationTokenManager
-from tests.live_support import DEFAULT_LIVE_GH_REPO
+from tests.live_support import DEFAULT_LIVE_GH_REPO, ensure_live_repo_accessible
 
 
 def _revoke_installation_token(token: str) -> None:
@@ -121,6 +121,7 @@ def test_live_container_git_and_gh_survive_app_token_rotation():
     image = os.getenv("SCIENCEHANDS_AGENT_SERVER_IMAGE")
     if not image:
         pytest.skip("Set SCIENCEHANDS_AGENT_SERVER_IMAGE")
+    ensure_live_repo_accessible(repo)
     manager = InstallationTokenManager.from_env(repo=repo)
     if manager is None:
         pytest.skip("GitHub App credentials are required")

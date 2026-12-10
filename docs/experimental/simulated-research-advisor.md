@@ -123,18 +123,18 @@ labeling.
 
 ### Standalone
 
-To run the advisor without the Co-Advisor, launch `app.py`
-directly with `--agent-role simulated_research_advisor`:
+To run the advisor without the Co-Advisor, use `sciencehands start`
+with `--agent-role simulated_research_advisor` so saved settings are loaded:
 
 ```bash
 # Level 2 — auto-approve with persona
-python sciencehands/app/app.py --repo OWNER/REPO \
+sciencehands start --repo OWNER/REPO \
   --agent-role simulated_research_advisor \
   --agent-role-config level2_auto_approve_with_persona.yaml \
   --mention @alex --tag alex
 
 # Level 3 — peer PR review with persona
-python sciencehands/app/app.py --repo OWNER/REPO \
+sciencehands start --repo OWNER/REPO \
   --agent-role simulated_research_advisor \
   --agent-role-config level3_pr_review_with_persona.yaml \
   --mention @alex --tag alex

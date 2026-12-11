@@ -17,6 +17,10 @@ Here are some tips to get familiar with using GitHub for team science.
 
 Launching ScienceHands automatically adds an empty team roster and plan, so the first thing to do is to initialize these.
 
+To find it, open the repository's **Discussions** tab and select **Team Roster and Discussion**:
+
+<video src="../assets/screenshots/team-discussion.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Opening the Discussions tab and the Team Roster and Discussion thread, which shows the research plan and team plan"></video>
+
 Head to the pinned Discussion thread and post the following comment:
 
 ```markdown

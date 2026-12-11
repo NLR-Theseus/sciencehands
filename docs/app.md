@@ -275,6 +275,15 @@ execution:
 - **Terminal summary:** the running daemon prints a cross-session token and
   estimated USD cost table roughly every 60 seconds (covering prompt, completion,
   cache, reasoning, and Open Deep Research tool usage).
+
+    ![The daemon's terminal cost table: one row per session, with indented rows for the agent and its condenser, and a total](assets/screenshots/cost-table-terminal.png)
+
+- **Comment footer:** agent comments on GitHub end with the conversation's
+  token usage so far: prompt, completion and cache-read tokens, and estimated
+  cost.
+
+    ![A Co-Advisor comment on GitHub ending with its token-usage footer](assets/screenshots/cost-footer-on-comment.png)
+
 - **Pinned discussion summary:** when team management is enabled, each
   Co-Advisor heartbeat edits a daemon-generated cost-tracker comment on the
   pinned **Team Roster and Discussion** thread, aggregating cumulative spend
@@ -336,6 +345,8 @@ Token-usage footers are stripped before a prompt is built from a trigger so that
 ScienceHands offers two primary ways to monitor your agent team directly on GitHub (in addition to the [Local agent team viewer](overview.md#local-agent-team-viewer)):
 
 **ScienceHands GitHub Transcripts**: When transcripts are enabled, the daemon publishes session activity to a GitHub issue labeled `sciencehands-transcript` and updates its body in place. A newly started session may not have a transcript yet. The issue shows the session's **Runner status** and **Conversation execution** health, followed by two collapsible sections: agent-to-agent messages (delegations and status updates) and a rolling window of the agent's recent steps. Treat transcripts as an activity log, not a place to send instructions: the daemon ignores them as input.
+
+![The repository's Issues tab filtered on "transcript", listing one transcript issue each for the Co-Advisor and a cosolver session](assets/screenshots/transcript-issues.png)
 
 **Team roster and plan**: The Co-Advisor proposes roster and plan changes in pull requests. The team-render workflow publishes the roster, assignments, branches, and plan to the Team Discussion; the daemon updates a separate cost-tracker comment on a heartbeat. Humans can inspect the team's state at a glance there, tag `@sciencehands` in the discussion to coordinate with the Co-Advisor, or review pull requests proposing updates to the roster and plan.
 

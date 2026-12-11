@@ -163,6 +163,8 @@ ScienceHands acts on GitHub as a dedicated GitHub App (personal access tokens ar
   sciencehands github-app join team-app.env --key ~/Downloads/<app>.<date>.private-key.pem
   ```
 
+<video src="../assets/screenshots/github-app-create.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Running sciencehands github-app create opens GitHub's pre-filled Create GitHub App page"></video>
+
 See [Set up the GitHub App](github-app.md) for full details, required permissions, and manual registration.
 
 ### 4. Prepare the repository (1-click)
@@ -239,6 +241,8 @@ On a fresh repository, the first `start` opens a `sciencehands/team-setup` pull 
 **Merge it.** GitHub only runs workflows from the default branch, so until it is merged
 the pinned team discussion and the generated team files stay inactive, and the daemon
 keeps printing a reminder. Mentions are answered either way.
+
+<video src="../assets/screenshots/team-setup-pr-merge.mp4" autoplay loop muted playsinline controls width="100%" aria-label="The daemon prints the team-setup pull request link; it is opened in the browser and merged, and the team workflow starts"></video>
 
 Now open an issue on the repository, or comment on one, with `@sciencehands` in the text:
 

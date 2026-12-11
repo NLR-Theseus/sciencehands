@@ -75,6 +75,8 @@ sciencehands github-app create                     # owned by your personal acco
 
 This uses GitHub's [App manifest flow](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest):
 
+<video src="../assets/screenshots/github-app-create.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Running sciencehands github-app create opens GitHub's pre-filled Create GitHub App page"></video>
+
 1. Your browser opens GitHub's "Create GitHub App" page, already filled in with the name and
    the [permissions below](#what-the-app-needs). Review it and click **Create GitHub App**.
    App names are unique across the whole GitHub instance, not per account. When another

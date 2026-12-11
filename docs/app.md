@@ -288,9 +288,11 @@ execution:
   Co-Advisor heartbeat edits a daemon-generated cost-tracker comment on the
   pinned **Team Roster and Discussion** thread, aggregating cumulative spend
   across restarts by agent identity bucket.
-- **Estimates, not billing receipts:** USD figures are estimated from LiteLLM's
-  pricing catalog; provider discounts, context tiers, proxy markups, and
-  external search API fees (such as Tavily) are not included.
+
+    ![The cost-tracker comment in the pinned Discussion thread](assets/screenshots/cost-comment.png)
+
+**Estimates, not billing receipts:** USD figures are estimated from LiteLLM's
+  pricing catalog; provider discounts, context tiers, proxy markups. External API fees (such as Tavily) are not included.
 
 See [Token usage and cost tracking](app-internals.md#token-usage-and-cost-tracking) for more details.
 
@@ -347,6 +349,8 @@ ScienceHands offers two primary ways to monitor your agent team directly on GitH
 **ScienceHands GitHub Transcripts**: When transcripts are enabled, the daemon publishes session activity to a GitHub issue labeled `sciencehands-transcript` and updates its body in place. A newly started session may not have a transcript yet. The issue shows the session's **Runner status** and **Conversation execution** health, followed by two collapsible sections: agent-to-agent messages (delegations and status updates) and a rolling window of the agent's recent steps. Treat transcripts as an activity log, not a place to send instructions: the daemon ignores them as input.
 
 ![The repository's Issues tab filtered on "transcript", listing one transcript issue each for the Co-Advisor and a cosolver session](assets/screenshots/transcript-issues.png)
+
+Hide transcripts by filtering them out: in the Issues tab search bar, use `-label:sciencehands-transcript`.
 
 **Team roster and plan**: The Co-Advisor proposes roster and plan changes in pull requests. The team-render workflow publishes the roster, assignments, branches, and plan to the Team Discussion; the daemon updates a separate cost-tracker comment on a heartbeat. Humans can inspect the team's state at a glance there, tag `@sciencehands` in the discussion to coordinate with the Co-Advisor, or review pull requests proposing updates to the roster and plan.
 

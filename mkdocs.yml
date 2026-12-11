@@ -49,13 +49,14 @@ nav:
       - Set up the GitHub App: github-app.md
       - Running a research project: github-research-guide.md
   - Science customization:
-      - Agent teams & configuration: agent-team-harness.md
-      - Tools & MCP servers: tools.md
+      - Agent teams: agent-team-harness.md
+      - Configuration: configuration.md
+      - Science tools: tools.md
   - For platform developers:
       - Platform overview: overview.md
       - App internals: app-internals.md
       - Collaboration: collaboration.md
-      - Agent Assembly: agent-assembly.md
+      - Agent assembly: agent-assembly.md
       - Experimental:
           - Simulated research advisor: experimental/simulated-research-advisor.md
 

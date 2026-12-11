@@ -1,4 +1,4 @@
-# Provided Science Tools
+# Science tools
 
 ScienceHands ships with two science-focused MCP servers: **Open Deep Research** for
 multi-source literature reviews and a custom **HPC server** for running Slurm jobs on

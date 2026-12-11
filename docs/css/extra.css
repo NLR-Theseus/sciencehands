@@ -147,6 +147,11 @@ footer div {
     font-size: 0.8rem;
 }
 
+.md-typeset table:not([class]) td:first-child code {
+    word-break: normal;
+    white-space: nowrap;
+}
+
 html {
     /* Decrease font size for overall webpage
        Down from 137.5% which is the Material default */

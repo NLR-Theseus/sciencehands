@@ -20,7 +20,7 @@ a GitHub App.
 
 With the prerequisites installed, run this in the directory
 where you want the new `sh/` checkout. `--repo` is the repository the agents
-will work on, **not** the repository the installer clones.
+will work on, **not** the repository the installer clones. 
 
 ```bash
 set -o pipefail

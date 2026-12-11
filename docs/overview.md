@@ -50,6 +50,8 @@ sciencehands viewer --archive-root <results-dir>/<benchmark> --port 8765
 Open `http://127.0.0.1:8765` (you can also pass a benchmark directory with
 `--run-root`; task archives are detected by their `result.json` files).
 
+<video src="../assets/screenshots/viewer.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Starting sciencehands viewer, opening it in the browser, and opening one session's triggers"></video>
+
 - The index lists every session (skipping directories without a persisted conversation) with its role, repo, model, trigger count, and
   cost, refreshing every 3 seconds without losing scroll position or expanded
   entries.

@@ -8,7 +8,7 @@ private key. There are two ways to set up one:
 
 - **Your organization already has a ScienceHands App:** [join it](#join-your-organizations-app)
   with its settings and a private key of your own. No App to create, no special GitHub role.
-- **It doesn't yet:** [create one](#create-the-app-with-one-command) under the account that
+- **It doesn't yet:** [create one](#create-a-new-app-with-one-command) under the account that
   owns the repositories: your organization (`--org YOUR_ORG`), or your personal account for
   your own repositories.
 
@@ -17,10 +17,12 @@ person, under their name, and could not be told apart from them.
 
 ## Join your organization's App
 
-To run ScienceHands as your organization's App you need two things from someone already set up:
-the App's **settings**, which are not secret, and a **private key** made for you.
+To run ScienceHands as your organization's App you need two things from your organization's ScienceHands setup admin:
 
-**The person already set up:**
+1. The App's **settings**, which are not secret
+2. A **private key** made for you.
+
+**Instructions for the organization's ScienceHands setup admin:**
 
 1. Print the App's settings and send them (they contain no key or token):
 
@@ -66,7 +68,7 @@ The App must be installed on that repository; if it is not, ask an organization 
 it ([Install it on your repositories](#install-it-on-your-repositories)). You do not need to
 be an owner or an App manager yourself.
 
-## Create the App with one command
+## Create a new App with one command
 
 ```bash
 sciencehands github-app create --org YOUR_ORG      # owned by an organization
@@ -98,7 +100,7 @@ On GitHub Enterprise Server, set `SCIENCEHANDS_GITHUB_HOST` first or pass `--hos
 
 ## What the App needs
 
-These are the repository permissions ScienceHands uses, and nothing more. The App needs no
+These are the repository permissions ScienceHands uses. The App needs no
 organization or account permissions, no webhook (ScienceHands polls; it never receives
 events), and no user authorization (OAuth).
 
@@ -128,9 +130,9 @@ The manifest `sciencehands github-app create` sends is this file,
 - **Actions.** `reset-repo` cancels and deletes workflow runs with the same admin
   credentials.
 
-Keep the default branch protected, for example with a ruleset that requires pull requests.
-*Contents: write* alone would let the agents push straight to it; protection is what makes
-agent work land through reviewed pull requests.
+It is recommended to keep the default branch protected, for example with a ruleset that requires pull requests.
+*Contents: write* alone would let the agents push straight to it; protection is what enforces that
+agent work lands through reviewed pull requests.
 
 ## Check an App's permissions
 
@@ -165,7 +167,7 @@ installation.)
 
 ## Install it on your repositories
 
-An App does nothing until it is installed. Open the link the command printed, or the App's
+Open the link the command printed, or the App's
 page → **Install App**, pick the owner, and choose **Only select repositories** with the
 repositories ScienceHands should work on. You can add more later from the same page.
 
@@ -174,32 +176,10 @@ owner gets a request on the installation's settings page). Until then the instal
 the old permissions, and calls that need the new one fail with "Resource not accessible by
 integration".
 
-## Connect it to ScienceHands
-
-The create command already wrote these to `~/.config/sciencehands/.env`. If you registered
-the App by hand, run `sciencehands init`, which asks for them:
-
-| Setting | Value |
-|---|---|
-| `SCIENCEHANDS_GH_APP_CLIENT_ID` | The App's **Client ID** (General → About). |
-| `SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH` | Path to the `.pem`, outside the repository, mode 600. |
-| `SCIENCEHANDS_APP_SLUG` | The App's slug, the last part of its URL (`.../apps/<slug>`). **Required**: installation tokens cannot ask GitHub who they are, so without it the daemon cannot recognize its own comments and answers them. |
-| `SCIENCEHANDS_GH_APP_INSTALLATION_ID` | Optional. Found from the repository when left unset. |
-
-Then check that the App can see a repository:
-
-```bash
-sciencehands init --repo OWNER/REPO
-```
-
-Every setting, its value (secrets masked) and where it came from: `sciencehands config show`.
-To verify a key without launching the daemon, run `python scripts/gh_app_token.py --repo OWNER/REPO`.
-For how hourly token rotation reaches running containers, see
-[Token rotation and Team Renderer internals](app-internals.md#token-rotation-and-team-renderer-internals).
-
 ## Register the App by hand
 
-If the browser flow is not an option, for example on a machine without a browser:
+If the create command's browser flow is not an option, register and install the
+App using a browser on any machine:
 
 1. Go to **Settings → Developer settings → GitHub Apps → New GitHub App**, on the
    organization (for an org-owned App) or on your account.
@@ -208,10 +188,16 @@ If the browser flow is not an option, for example on a machine without a browser
 4. Under **Permissions → Repository permissions**, set the six permissions in
    [the table above](#what-the-app-needs). Leave everything else at *No access*.
 5. Under **Where can this GitHub App be installed?**, choose **Only on this account**.
-6. Click **Create GitHub App**, then **General → Private keys → Generate a private key**. The
-   `.pem` downloads once; move it next to your settings file and `chmod 600` it.
-7. [Install it](#install-it-on-your-repositories) and
-   [connect it](#connect-it-to-sciencehands).
+6. Click **Create GitHub App**, then **General → Private keys → Generate a private key**.
+   The `.pem` downloads once.
+7. [Install it](#install-it-on-your-repositories).
+
+On the browser-lessmachine running ScienceHands, securely transfer the `.pem` if necessary,
+move it next to your settings file, and run `chmod 600` on it. Then run
+`sciencehands init --repo OWNER/REPO` and enter the App's Client ID, private key
+path, and slug (the last part of `.../apps/<slug>`). The slug is needed to
+recognize the App's own comments. Leave the optional installation ID blank
+to look it up from the repository.
 
 
 ## The Team Renderer App
@@ -295,8 +281,8 @@ Add its ID to the daemon's **host settings** file, usually
 
 ## Help a teammate onto a new repository
 
-When a teammate creates a repository for ScienceHands and asks you to set it up for your
-team's Apps, check what is already in place before changing anything. Most of it often is.
+When a teammate creates a repository in your organization for ScienceHands and asks you to 
+set it up with your shared Apps, check what is already in place before changing anything. 
 Replace `YOUR_ORG` and `REPO` below.
 
 1. **The repository.** It must have Discussions on:

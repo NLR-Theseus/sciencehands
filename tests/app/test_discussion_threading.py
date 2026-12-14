@@ -38,7 +38,7 @@ Root cause
 
 Some tests here intentionally fail on current main to track the remaining
 schema/serialization work. They define the expected contract described in:
-  docs/sciencehands/app.md#planned-support-for-discussion-reply-threading
+  docs/app.md#planned-support-for-discussion-reply-threading
 """
 
 from __future__ import annotations

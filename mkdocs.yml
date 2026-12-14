@@ -40,25 +40,25 @@ plugins:
                 members_order: source  # order methods according to their order of definition in the source code, not alphabetical order
                 heading_level: 4    
 
-# runner.md is left out of the nav on purpose: it is an older analysis of runner
-# status bugs, some since fixed. The content audit (#204, section 5) decides
-# whether to update or drop it.
-not_in_nav: |
-  sciencehands/runner.md
-
 nav:
-  - Home: index.md
-  - Getting started: getting-started.md
-  - ScienceHands:
-      - Overview: sciencehands/overview.md
-      - App: sciencehands/app.md
-      - Session lifecycle (proposal): sciencehands/session-lifecycle.md
-      - Bring your own GitHub App: sciencehands/github-app.md
-      - Agent team harness: sciencehands/agent-team-harness.md
-      - Team overlay system: sciencehands/overlay-system.md
-      - Agent Model: sciencehands/agent.md
-      - System Prompts: sciencehands/system-prompts.md
-      - Tools: sciencehands/tools.md
+  - Start here:
+      - Home: index.md
+      - Installation: installation.md
+  - Run ScienceHands (For team leads):
+      - Running ScienceHands: app.md
+      - Set up the GitHub App: github-app.md
+      - Running a research project: github-research-guide.md
+  - Science customization:
+      - Agent teams: agent-team-harness.md
+      - Configuration: configuration.md
+      - Science tools: tools.md
+  - For platform developers:
+      - Platform overview: overview.md
+      - App internals: app-internals.md
+      - Collaboration: collaboration.md
+      - Agent assembly: agent-assembly.md
+      - Experimental:
+          - Simulated research advisor: experimental/simulated-research-advisor.md
 
 extra_css:
     - css/extra.css

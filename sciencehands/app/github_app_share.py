@@ -213,8 +213,12 @@ def run_join(
     say(f"  settings      {st.display_path(settings_file)}")
     if ignored:
         say(f"  ignored from the shared settings (not App settings): {', '.join(ignored)}")
+    if source != "-" and Path(source).expanduser().resolve() != settings_file:
+        say("Imported the App settings. Your original team env file is unchanged.")
     if dest.resolve() != key.resolve():
-        say(f"You can delete the original key now: rm {key}")
+        say(f"ScienceHands uses its own copy of the private key. Your original at {key} is unchanged.")
+    else:
+        say("The private key was already in place; no copy was made.")
     say("Next: check the App can reach your repository:")
     say("  sciencehands github-app check --repo OWNER/REPO")
     return Joined(slug=slug, host=host, key_path=dest, settings_file=settings_file, ignored=ignored)

@@ -1,59 +1,57 @@
-<img alt="ScienceHands: research teams of humans and agents, native to GitHub" src="assets/sciencehands-banner-light.png#gh-light-mode-only">
-<img alt="ScienceHands: research teams of humans and agents, native to GitHub" src="assets/sciencehands-banner-dark.png#gh-dark-mode-only">
+<img alt="ScienceHands: research teams of humans and agents, native to GitHub" src="docs/assets/sciencehands-banner-light.png#gh-light-mode-only">
+<img alt="ScienceHands: research teams of humans and agents, native to GitHub" src="docs/assets/sciencehands-banner-dark.png#gh-dark-mode-only">
 
-# ScienceHands
+[![License: BSD 3-Clause](https://img.shields.io/badge/license-BSD%203--Clause-blue)](LICENSE)
+[![View latest releases](https://img.shields.io/badge/releases-view%20latest-orange)](https://github.com/NLR-Theseus/sciencehands/releases)
 
-Today, many computational scientific research projects are team-based. ScienceHands is an open, extensible platform for multiple humans collaborating with role-differentiated agents out of hosted repository management systems like GitHub. In ScienceHands, human users interact with a team of *persistent* Agent team members and a Co-Advisor Agent that helps manage the multi-human multi-agent research team. Human users can tag `@sciencehands` in a GitHub discussion post, Issues, and Pull Requests to interact with the ScienceHands agent team. ScienceHands acts on the repo as a GitHub App, a bot identity of its own, separate from every human on the team. The Co-Advisor asynchronously delegates work to other persistent agents running locally inside Docker containers running in tmux sessions on the machine of the human team lead (i.e., PI) running the application.
+# Overview
 
-Right now, humans primarily interact with our platform through `GitHub.com`, not a terminal, although we support commandline interface (CLI) interaction for exploration. 
+Open-source, self-hosted, co-work platform for science. Collaborate on your research with a custom team of agents and other humans out of a GitHub repository. Tag @sciencehands in a GitHub discussion, issue, or pull request to steer the agent team.
 
-### GitHub interaction channels
+A co-work platform for scientific research raises the questions:
 
-* GitHub Discussions: Human-agent team management happens via a pinned Team Roster discussion thread, with the ScienceHands Co-Advisor helping co-manage a team roster and team plan. Request updates via pull request (PR) to the team roster and plan, or trigger it asynchronously via a heartbeat timer, throughout a research project. 
-* GitHub Issues: ScienceHands's role-differentiated workers are also called "Co-Solvers", and work out of Issues. These persistent agents can be delegated research tasks (e.g., a particular task in the team plan corresponds to a GitHub Issue). Humans can also open GitHub Issues at any time to "chat" with ScienceHands about the current state of the project. A LiteratureAgent "Co-Solver" has memory and reputational information that evolves over time, persisting across Issues.
-* GitHub PRs: ScienceHands delegates work to Agents that work out of `sciencehands/<slug>` git branches and, when a task is deemed completed, the Agent opens a PR for human review. Humans can also open PRs to complete their own task and contribute their own code to the repo, and propose changes to the team plan or roster.
+1. When and where do we want humans to contribute their expertise and labor in this project? 
 
-Upcoming features include higher levels of initiative taking by ScienceHands, including the ability to propose new tasks, new team members, and new research directions by "jumping in" at the right time.
+2. What am I willing to spend (added cost & harness complexity) to augment the work of my human team with an agent team? 
+
+
+### How it works
+
+Every repo's agent team starts with a Co-Advisor orchestrator agent to assist with team management. The Co-Advisor is instructed to dynamically recruit other agents to the team roster (visualized in a GitHub Team Discussion) and assign them specific roles. It also helps maintain a team plan, and is responsible for assigning a human owner for every task. A configurable heartbeat timer triggers it to periodically review changes to the repository and proactively submit a pull request updating the team roster and plan.
+
+The agent team primarily consists of the Co-Advisor and role-based agents (e.g., a `literature_agent`) called *Co-solvers* that work out of GitHub issues. Their identities persist across completed issues, accumulating [role-specific memory](agent-team-harness.md#in-repo-memory-system) as the project evolves. These agents can be delegated research tasks, and tasks in the team plan can correspond to GitHub Issues. Humans can also open a new GitHub Issue at any time to chat with ScienceHands about the current state of the project. 
+
+### Where it runs
+
+One team lead self-hosts the ScienceHands runtime on a server or laptop they trust. Each agent in the team runs in an isolated Docker container inside of a tmux session on that machine.  Currently, the team lead is responsible for providing the necessary model API keys for all agents on the team.
+
+> **NOTE** It is recommended to run ScienceHands out of a private GitHub repository or to carefully manage *who* is able to trigger ScienceHands in a public repository ([set by GitHub role](https://nlr-theseus.github.io/sciencehands/app/#who-can-trigger-sciencehands)). Other humans will be able to steer containerized agents running on *your* machine via GitHub!
 
 ## Quickstart
 
-You need Docker, tmux, the GitHub CLI (`gh`), [uv](https://docs.astral.sh/uv/), and an LLM
-provider. The full walkthrough, with what each step does, is
-[Getting started](https://nlr-theseus.github.io/sciencehands/getting-started/)
-([`docs/getting-started.md`](docs/getting-started.md) in this repository).
+With Git, Docker, tmux, [uv](https://docs.astral.sh/uv/), an LLM provider, and `gh`
+logged in to your target repository's host, run a guided installer in a terminal:
 
 ```bash
-# Install
-git clone --recurse-submodules https://github.com/NLR-Theseus/sciencehands.git
-cd sciencehands
-uv sync --locked
-
-# LiteLLM proxy: add your provider and a master_key to config.yaml, then leave it running.
-# Run it outside the project's virtualenv: the litellm there lacks the proxy extras.
-uv tool install --with python-multipart "litellm[proxy]==1.81.16"
-cp litellm/example.config.yaml litellm/config.yaml
-litellm --config litellm/config.yaml
-
-# In another terminal, from the repository root
-source .venv/bin/activate
-
-# A GitHub App for the agents (or `github-app join` your team's)
-sciencehands github-app create
-
-# Turn on Discussions in the repo, then set up the Team Renderer App
-sciencehands github-app create --renderer --repo OWNER/REPO
-
-# Write your settings and run the health checks
-sciencehands init --repo OWNER/REPO
-
-# Run the daemon, then mention @sciencehands in an issue
-sciencehands start --repo OWNER/REPO
+set -o pipefail
+curl -fsSL --proto '=https' --proto-redir '=https' \
+  https://raw.githubusercontent.com/NLR-Theseus/sciencehands/main/install.sh |
+  bash -s -- --repo OWNER/REPO
 ```
+
+The installer clones ScienceHands into `./sh`. Replace `OWNER/REPO` with the repository
+your agents will work on. For GitHub Enterprise Server, append `--host github.example.com`.
+See the [installation guide](docs/installation.md) for authenticated downloads and manual setup.
 
 ## Documentation and contributing
 
 * Full documentation: [nlr-theseus.github.io/sciencehands](https://nlr-theseus.github.io/sciencehands/) (the pages under [`docs/`](docs/)).
 * To contribute, see [CONTRIBUTING.md](CONTRIBUTING.md), including its policy on AI-assisted contributions and how to run the tests.
+
+
+## Science customization 
+
+Customize the set of recruitable science agents with community-contributed or your own domain-specific [Agent Skills](https://github.com/NLR-Theseus/sciencehands-awesome-contrib/tree/main/skills) and MCP tools (e.g., GPU access via the NERSC Perlmutter superfacility API). 
 
 ## License
 

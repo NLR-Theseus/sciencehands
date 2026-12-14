@@ -237,9 +237,9 @@ SETTINGS: Tuple[Setting, ...] = (
     Setting(
         "SCIENCEHANDS_TEAM", "Agent team",
         "Agent-team variation installed from the sciencehands-awesome-contrib "
-        "overlay, e.g. SH_DEFAULT_TEAM_0 or SH_CFD_TEAM_0. The daemon installs it "
+        "overlay, e.g. SH_DEFAULT_TEAM_1 or SH_CFD_TEAM_0. The daemon installs it "
         "at startup, and sciencehands init installs it during setup.",
-        default="SH_DEFAULT_TEAM_0", runner=True,
+        default="SH_DEFAULT_TEAM_1", runner=True,
     ),
     # --- Paths --------------------------------------------------------------
     Setting(

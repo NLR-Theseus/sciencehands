@@ -1,35 +1,39 @@
-# ScienceHands Platform Documentation
+<img alt="ScienceHands: research teams of humans and agents, native to GitHub" src="assets/sciencehands-banner-light.png#gh-light-mode-only">
+<img alt="ScienceHands: research teams of humans and agents, native to GitHub" src="assets/sciencehands-banner-dark.png#gh-dark-mode-only">
 
-Today, many computational scientific research projects are multi-player. ScienceHands is an open, extensible platform for multiple humans collaborating with role-differentiated agents out of hosted repository management systems like GitHub. In ScienceHands, human users interact with a team of *persistent* Agent team members and a Co-Advisor Agent that helps manage the multi-human multi-agent research team. Human users can tag `@sciencehands` in a GitHub discussion post, Issues, and Pull Requests to interact with the ScienceHands agent team. ScienceHands acts on the repo as a GitHub App, a bot identity of its own, separate from every human on the team. The Co-Advisor asynchronously delegates work to other persistent agents running locally inside Docker containers running in tmux sessions on the machine of the human team lead (i.e., PI) running the application.
+# Overview
 
-Right now, humans primarily interact with our platform through `GitHub.com`, not a terminal, although we support commandline interface (CLI) interaction for exploration. 
+Open-source, self-hosted, co-work platform for science. Collaborate on your research with a custom team of agents and other humans out of a GitHub repository. Tag @sciencehands in a GitHub issue, pull request, or Team Discussion comment to steer the agent team.
 
-### GitHub interaction channels
+A co-work platform for scientific research raises the questions:
 
-* GitHub Discussions: Human-agent team management happens via a pinned Team Roster discussion thread, with the ScienceHands Co-Advisor helping co-manage a team roster and team plan. Request updates via pull request (PR) to the team roster and plan, or trigger it asynchronously via a heartbeat timer, throughout a research project. 
-* GitHub Issues: ScienceHands's role-differentiated workers are also called "Co-Solvers", and work out of Issues. These persistent agents can be delegated research tasks (e.g., a particular task in the team plan corresponds to a GitHub Issue). Humans can also open GitHub Issues at any time to "chat" with ScienceHands about the current state of the project. A LiteratureAgent "Co-Solver" has memory and reputational information that evolves over time, persisting across Issues.
-* GitHub PRs: ScienceHands delegates work to Agents that work out of `sciencehands/<slug>` git branches and, when a task is deemed completed, the Agent opens a PR for human review. Humans can also open PRs to complete their own task and contribute their own code to the repo, and propose changes to the team plan or roster.
+1. When and where do we want humans to contribute their expertise and labor in this project? 
 
-Upcoming features include higher levels of initiative taking by ScienceHands, including the ability to propose new tasks, new team members, and new research directions by "jumping in" at the right time.
+2. What am I willing to spend (added cost & complexity) to augment the work of my human team with an agent team? 
+
+
+### How it works
+
+Every repo's agent team starts with a Co-Advisor orchestrator agent to assist with team management. The Co-Advisor is instructed to dynamically recruit other agents to the team roster (visualized in a GitHub Team Discussion) and assign them specific roles. It also helps maintain a team plan, and is responsible for assigning a human owner for every task. A configurable heartbeat timer triggers it to periodically review changes to the repository and proactively submit a pull request updating the team roster and plan.
+
+The agent team primarily consists of the Co-Advisor and role-based agents (e.g., a `literature_agent`) called *Co-solvers* that work out of GitHub issues. Their identities persist across completed issues, accumulating [role-specific memory](agent-team-harness.md#in-repo-memory-system) as the project evolves. These agents can be delegated research tasks, and tasks in the team plan can correspond to GitHub Issues. Humans can also open new GitHub Issues at any time to "chat" with ScienceHands about the current state of the project. 
+
+### Where it runs
+
+One team lead self-hosts the ScienceHands runtime on a server or laptop they trust. Each agent in the team runs in an isolated Docker container inside of a tmux session on that machine.  Currently, the team lead is responsible for providing the necessary model API keys for all agents on the team.
+
+> **NOTE** It is recommended to run ScienceHands out of a private GitHub repository or to carefully manage *who* is able to trigger ScienceHands in a public repository ([set by GitHub role](app.md#who-can-trigger-sciencehands)). Other humans will be able to steer containerized agents running on *your* machine via GitHub!
 
 ## Get started
 
-To install ScienceHands and get its first reply on an issue, follow
-[Getting started](getting-started.md).
+To install ScienceHands and get its first reply on an issue, follow the
+[Installation](installation.md).
 
-## Recommended reading path
+From there:
 
-After that, read in this order:
-
-| Step | Page | Why it matters |
-|---|---|---|
-| 1 | [Overview](sciencehands/overview.md) | Understand package structure and agent roles |
-| 2 | [Bring your own GitHub App](sciencehands/github-app.md) | Set up the GitHub App that ScienceHands acts as (if your team already has one, join it instead) |
-| 3 | [App](sciencehands/app.md) | Learn GitHub-triggered daemon operation and session routing |
-| 4 | [Agent team harness](sciencehands/agent-team-harness.md) | Select teams and use developer or production overlays |
-| 5 | [Agent Model](sciencehands/agent.md) | Configure YAML files and understand runtime permissions |
-| 6 | [System Prompts](sciencehands/system-prompts.md) + [Tools](sciencehands/tools.md) | Understand prompt assembly and available tools |
-
+- **For team leads:** Learn to run and operate the [ScienceHands App](app.md), then how to [run a research project](github-research-guide.md).
+- **Science customization:** Configure [Agent teams & configuration](agent-team-harness.md) and [Science Tools & MCP servers](tools.md).
+- **For platform developers:** read the [Platform overview](overview.md), [App internals](app-internals.md), [Collaboration](collaboration.md), and [Agent Assembly](agent-assembly.md).
 
 ## Documentation intent
 

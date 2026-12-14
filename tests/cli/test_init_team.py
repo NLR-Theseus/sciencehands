@@ -56,13 +56,13 @@ def test_init_offers_to_initialize_then_installs_default_team(checkout):
     update = next(call for call in run.calls if call[0] == "git" and call[4] == "update")
     assert update[8:] == [odr, contrib]
     install = run.calls[-1]
-    assert install[install.index("--variation") + 1] == "SH_DEFAULT_TEAM_0"
-    assert any("installed team SH_DEFAULT_TEAM_0" in line for line in said)
+    assert install[install.index("--variation") + 1] == "SH_DEFAULT_TEAM_1"
+    assert any("installed team SH_DEFAULT_TEAM_1" in line for line in said)
 
 
 def test_configured_team_replaces_an_existing_team(checkout):
     active = checkout / "sciencehands" / "_active_team.json"
-    active.write_text(json.dumps({"variation_id": "SH_DEFAULT_TEAM_0"}))
+    active.write_text(json.dumps({"variation_id": "SH_DEFAULT_TEAM_1"}))
     run = FakeCommands()
     p, _, prompts = prompter("")
     assert init_team.prepare({"SCIENCEHANDS_TEAM": "SH_CFD_TEAM_0"}, p, root=checkout, run=run)

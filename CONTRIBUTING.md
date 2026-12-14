@@ -73,9 +73,9 @@ Unless an issue agrees on a migration, preserve:
 - the `sciencehands` command and its subcommands and flags
 - `SCIENCEHANDS_*` environment variables and the keys in `secrets.env`
 - the GitHub App permissions documented in
-  [the GitHub App guide](docs/sciencehands/github-app.md); a change that needs
+  [the GitHub App guide](docs/github-app.md); a change that needs
   a new permission must say so, since every deployer has to grant it
-- the team overlay format (see `docs/sciencehands/overlay-system.md`)
+- the team overlay format (see `docs/agent-team-harness.md`)
 - the files ScienceHands writes into target repositories, such as
   `.sciencehands/`
 - the agent-server image's interface, since deployers can pin an older image

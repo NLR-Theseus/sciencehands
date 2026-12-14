@@ -191,7 +191,7 @@ def test_start_hands_the_daemon_settings_files_and_defaults_but_not_event_suppre
     assert env["SCIENCEHANDS_TAG"] == "alex"
     # The overlay variation #130 reads at session start. run_app.sh used to export it;
     # now only `start` can, and a shell value has to be able to override the default.
-    assert env["SCIENCEHANDS_TEAM"] == "SH_DEFAULT_TEAM_0"
+    assert env["SCIENCEHANDS_TEAM"] == "SH_DEFAULT_TEAM_1"
     assert SUPPRESS_EVENTS_ENV not in env
 
 

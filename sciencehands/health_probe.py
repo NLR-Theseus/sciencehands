@@ -212,7 +212,11 @@ def main() -> int:
     spec = json.loads(os.environ.get(SPEC_ENV) or "{}")
     results = []
     if spec.get("llm"):
-        results.append(check_llm(dict(os.environ)))
+        for model in spec.get("models", [os.environ.get("LLM_MODEL", "")]):
+            result = check_llm({**os.environ, "LLM_MODEL": model})
+            if model:
+                result["name"] = f"LLM [{model}]"
+            results.append(result)
     for server in spec.get("mcp") or []:
         smoke: Optional[List[Dict[str, str]]] = [] if server.get("hpc_smoke") else None
         startup = check_mcp(server["name"], server["argv"], smoke=smoke)

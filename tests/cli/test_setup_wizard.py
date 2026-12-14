@@ -285,7 +285,7 @@ def test_init_prepares_selected_team_before_health(monkeypatch):
         script, health=lambda env, repo, say: calls.append(("health", repo)) or 0,
     )
     assert rc == 0
-    assert calls == [("prepare", "SH_DEFAULT_TEAM_0"), ("health", None)]
+    assert calls == [("prepare", "SH_DEFAULT_TEAM_1"), ("health", None)]
 
 
 def test_init_output_separates_sections_and_highlights_shell_precedence():

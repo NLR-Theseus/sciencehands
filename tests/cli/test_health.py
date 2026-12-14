@@ -21,6 +21,18 @@ from sciencehands import health, health_probe, setup_wizard
 from sciencehands import settings as st
 
 
+@pytest.mark.parametrize(("tty", "no_color", "red"), [
+    (True, "", True), (False, "", False), (True, "1", False),
+])
+def test_health_error_output(monkeypatch, tty, no_color, red):
+    monkeypatch.setattr(sys.stdout, "isatty", lambda: tty)
+    monkeypatch.setenv("NO_COLOR", no_color)
+    text = "  [x] error:   LLM: unavailable"
+    expected = f"\x1b[31m{text}\x1b[0m" if red else text
+    assert health.Result("LLM", health.ERROR, "unavailable").line() == f"\n{expected}\n"
+    assert health.Result("LLM", health.OK, "available").line() == "  [+] ok:      LLM: available"
+
+
 # -- probe: LLM -------------------------------------------------------------------
 
 
@@ -81,6 +93,35 @@ def test_llm_unreachable_explains_the_container_view_of_the_url():
 
 def test_llm_without_settings_is_an_error():
     assert health_probe.check_llm({})["status"] == "error"
+
+
+def test_installed_team_models_are_probed_once(tmp_path, monkeypatch, capsys, proxy):
+    pkg = tmp_path
+    (pkg / "_active_team.json").write_text(json.dumps({
+        "role": "cosolver", "role_config": "active.yaml", "installed_identities": ["scientist"],
+    }))
+    configs = pkg / "agents/config"
+    for role in ("coadvisor", "cosolver", "swe-agent"):
+        (configs / role).mkdir(parents=True)
+        (configs / role / "default.yaml").write_text("default: {model: litellm_proxy/base}")
+    (configs / "cosolver/active.yaml").write_text(
+        "default: {model: worker, condenser_model: summary}\n"
+        "cosolver_subagents: [{model: child, condenser_model: summary}]\n"
+    )
+    (configs / "cosolver/scientist.yaml").write_text("model: specialist\ncondenser_model: base")
+    (configs / "cosolver/inactive.yaml").write_text("model: unused")
+    monkeypatch.setattr(health.paths, "PACKAGE_ROOT", pkg)
+    docker = FakeDocker(run=_probe_answer())
+    health.in_container({"LLM_MODEL": "base"}, "img", volumes=[], hpc_dir=None, run=docker)
+    spec = json.loads(docker.calls[0][1]["env"][health_probe.SPEC_ENV])
+    spec["mcp"] = []
+    monkeypatch.setenv(health_probe.SPEC_ENV, json.dumps(spec))
+    monkeypatch.setenv("LLM_BASE_URL", proxy.url)
+    health_probe.main()
+    expected = ["base", "worker", "summary", "child", "specialist"]
+    assert [body["model"] for _, _, body in proxy.requests] == expected
+    results = json.loads(capsys.readouterr().out.removeprefix(health_probe.MARKER))
+    assert [r["name"] for r in results] == [f"LLM [{m}]" for m in expected]
 
 
 # -- probe: MCP -------------------------------------------------------------------
@@ -537,7 +578,7 @@ def test_hpc_host_and_selected_team_are_checked_independently(tmp_path):
     teams = tmp_path / "third_party/sciencehands-awesome-contrib/agent_teams/default"
     teams.mkdir(parents=True)
     (teams / "team_config.yaml").write_text(
-        "team: default\nvariations:\n  SH_DEFAULT_TEAM_0: {}\n"
+        "team: default\nvariations:\n  SH_DEFAULT_TEAM_1: {}\n"
         "mcp_servers:\n  - source: hpc\n    target: third_party/hpc\n"
     )
     package = tmp_path / "sciencehands"
@@ -545,7 +586,7 @@ def test_hpc_host_and_selected_team_are_checked_independently(tmp_path):
     env = {"SFAPI_KEY_PATH": "/missing"}
     assert health.hpc_host_check(env, None).status == health.ERROR
     assert health.hpc_team_check(env, tmp_path).status == health.ERROR
-    active = {"team": "default", "variation_id": "SH_DEFAULT_TEAM_0"}
+    active = {"team": "default", "variation_id": "SH_DEFAULT_TEAM_1"}
     (package / "_active_team.json").write_text(json.dumps(active))
     assert health.hpc_team_check(env, tmp_path).status == health.ERROR
     ownership = {**active, "installed_paths": ["thes_mcp/third_party/hpc"]}
@@ -675,7 +716,7 @@ def test_odr_failure_names_the_configured_image():
         {"name": label, "status": "error", "detail": "could not start"},
     ))
     results = health.in_container(ENV, image_ref, volumes=[], hpc_dir=None, run=docker)
-    assert results[0].line() == f"  [x] error:   {label}: could not start"
+    assert results[0] == health.Result(label, health.ERROR, "could not start")
     spec = json.loads(docker.calls[0][1]["env"][health_probe.SPEC_ENV])
     assert spec["mcp"][0]["name"] == f"odr in agent-server image [{image_ref}]"
 

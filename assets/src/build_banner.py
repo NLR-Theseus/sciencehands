@@ -24,7 +24,7 @@ from tagline_font import render as render_tagline
 
 CELL = 3  # output pixels per grid cell
 GRID_W, GRID_H = 400, 106  # 1200 x 318 output pixels
-OUT_DIR = Path(__file__).resolve().parent.parent
+OUT_DIR = Path(__file__).resolve().parents[2] / "docs" / "assets"
 
 TAGLINE = "> research teams of humans and agents, native to GitHub"
 

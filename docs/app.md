@@ -108,7 +108,7 @@ Sessions run in a pre-built Docker image whose default version is set in
 
     See [docker/README.md](https://github.com/NLR-Theseus/sciencehands/blob/main/docker/README.md).
     Docker images are always generic; to select a contributed team overlay at
-    runtime, set the `SCIENCEHANDS_TEAM` env variable (see [Changing the selected team](agent-team-harness.md#changing-the-selected-team)).
+    runtime, set the `SCIENCEHANDS_TEAM` env variable (see [Changing the selected team](configuration.md#changing-the-selected-team)).
 
 ## Day-to-day operations
 

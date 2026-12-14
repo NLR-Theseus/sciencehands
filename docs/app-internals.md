@@ -31,7 +31,7 @@ python sciencehands/app/app.py --repo OWNER/REPO --dry-run
 At startup, [`sciencehands/app/role_config.py`](https://github.com/NLR-Theseus/sciencehands/blob/main/sciencehands/app/role_config.py) validates top-level daemon keys
 in the main role YAML (`max_cosolvers` is required and `>= 1`; `max_swe_agents`
 defaults to `4` and `0` disables delegation — see
-[Role-level runtime controls](agent-team-harness.md#role-level-runtime-controls)).
+[Co-Advisor-specific configuration](configuration.md#co-advisor-specific-configuration)).
 Team overlay installation and mounting are covered in
 [Team overlay resolution](agent-assembly.md#team-overlay-resolution).
 

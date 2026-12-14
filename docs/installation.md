@@ -104,7 +104,7 @@ Edit `litellm/config.yaml`:
   provider needs.
 - **Keep the aliases `gpt-5.4` and `gpt-5-mini`**, or change the roles that use them.
   The default roles ask for those two names. An alias can point at any provider's model.
-  See [Model and condenser settings](agent-team-harness.md#model-and-condenser-settings).
+  See [Model and condenser settings](configuration.md#model-and-condenser-llm-settings).
 - **Set `general_settings.master_key`** to a key you choose, such as `sk-` followed by a
   random string. You give the same key to ScienceHands in step 6. It is empty in the
   example; ScienceHands' own default for this key is `sk-1234`.
@@ -141,7 +141,7 @@ It listens on port 4000. If it fails with `Name or service not known`, add
     `litellm_proxy/<name>`. The default roles ask for `gpt-5.4` and `gpt-5-mini` by name,
     which a local proxy can alias to any model but a remote service can't. If it doesn't
     serve those names, set your own models in the roles
-    ([Model and condenser settings](agent-team-harness.md#model-and-condenser-settings)).
+    ([Model and condenser settings](configuration.md#model-and-condenser-llm-settings)).
 
     The trade-off: ScienceHands gives this API key to every agent container, and anyone who
     can trigger the agents can steer them. With a local proxy, that key works only against
@@ -261,7 +261,7 @@ No reply? Run `sciencehands doctor --repo OWNER/REPO` and check the daemon's ter
 
 - **Day-to-day operations** (`status`, `pause`, `stop`, `resume`, `reset-repo`, and `start` options): see [Running the app](app.md).
 - **Running a research project**: Tips for using ScienceHands for a research project: see [Running a research project](github-research-guide.md)
-- **Select a custom contributed team**: see [Changing the selected team](agent-team-harness.md#changing-the-selected-team).
+- **Select a custom contributed team**: see [Changing the selected team](configuration.md#changing-the-selected-team).
 - **GitHub Enterprise Server**: see [GitHub Enterprise Server](github-app.md#github-enterprise-server) for `SCIENCEHANDS_GITHUB_HOST` and self-hosted runner labels (`SCIENCEHANDS_TEAM_RUNS_ON`).
 - **Custom agent-server images**: see [Agent-server image](app.md#agent-server-image).
 - **Optional integrations** (Tavily web search for Open Deep Research, HPC via Superfacility API): see [Open Deep Research](tools.md#open-deep-research) and [HPC setup](tools.md#setup-and-auth).

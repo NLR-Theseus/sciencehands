@@ -37,7 +37,7 @@ from mcp.types import TextContent
 from sciencehands import settings
 from sciencehands.app import base_runner
 from sciencehands.common import load_yaml
-from tests.agents.odr_mcp_tool_integration import _llm_base_url
+from tests.live_support import configured_llm_base_url
 
 
 PAPER_ID = "1706.03762"
@@ -83,12 +83,7 @@ def _docker_host_args(
 
 
 def _configured_llm_base_url(environ=None) -> str:
-    environ = os.environ if environ is None else environ
-    return _llm_base_url(
-        environ.get("ODR_CA_TEST_BASE_URL")
-        or environ.get("LLM_BASE_URL")
-        or "http://host.docker.internal:4000/v1"
-    )
+    return configured_llm_base_url(environ, override_var="ODR_CA_TEST_BASE_URL")
 
 
 def _unexpected_probe(*args, **kwargs):
@@ -203,7 +198,10 @@ def test_odr_docker_corporate_ca(
     )
     assert api_key, "A LiteLLM API key is required in LLM_API_KEY or host secrets"
     base_url = _configured_llm_base_url()
-    model = os.environ.get("ODR_CA_TEST_MODEL", "gpt-5-mini")
+    model = (
+        os.environ.get("ODR_CA_TEST_MODEL")
+        or os.environ.get("LLM_MODEL", "litellm_proxy/gpt-5-mini").removeprefix("litellm_proxy/")
+    )
     # Give ODR only the credentials needed for this live test, not GitHub/HPC keys.
     settings.secrets_env_file().write_text("\n".join(
         f"export {key}={json.dumps(value)}" for key, value in {

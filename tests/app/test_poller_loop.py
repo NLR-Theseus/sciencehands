@@ -15,9 +15,9 @@ slice of the daemon loop:
   7. Full poll cycle                     — one complete daemon loop iteration:
                                            poll → state update → dispatch → outbox scan
 
-Usage:
-    python tests/app/test_poller_loop.py
-    python tests/app/test_poller_loop.py --verbose
+Run:
+    pytest tests/app/test_poller_loop.py
+    pytest tests/app/test_poller_loop.py -v
 """
 
 from __future__ import annotations
@@ -59,7 +59,6 @@ REPO = "test-owner/test-repo"
 TAG = "sciencehands"
 MENTION = "@sciencehands"
 SELF_LOGIN = "sciencehands-bot"
-VERBOSE = False
 
 
 def _fresh_state() -> Dict[str, Any]:
@@ -89,17 +88,12 @@ def _mock_gh(api_base: str = "https://api.github.com") -> MagicMock:
     return gh
 
 
-def _say(msg: str) -> None:
-    if VERBOSE:
-        print(msg)
-
-
 # ---------------------------------------------------------------------------
-# Sub-tests
+# Tests
 # ---------------------------------------------------------------------------
 
 
-def _case_poll_issues_detects_labeled_issue() -> bool:
+def test_poll_issues_detects_labeled_issue() -> None:
     """poll_new_issues_created_with_label returns a trigger for a labeled issue."""
     gh = _mock_gh()
     state = _fresh_state()
@@ -119,30 +113,15 @@ def _case_poll_issues_detects_labeled_issue() -> bool:
 
     triggers = poll_new_issues_created_with_label(gh, REPO, TAG, MENTION, state)
 
-    if len(triggers) != 1:
-        print(
-            f"FAIL test_poll_issues_detects_labeled_issue: expected 1 trigger, got {len(triggers)}"
-        )
-        return False
+    assert len(triggers) == 1
     t = triggers[0]
-    if t.kind != "issue_created":
-        print(f"FAIL: expected kind='issue_created', got '{t.kind}'")
-        return False
-    if t.number != 5:
-        print(f"FAIL: expected number=5, got {t.number}")
-        return False
-    if 1001 not in state["seen"]["issue_ids"]:
-        print("FAIL: issue_id 1001 not added to seen set")
-        return False
-    if state["watermarks"]["issues_created_after"] != "2026-03-30T10:00:00Z":
-        print("FAIL: watermark not updated")
-        return False
-
-    _say("  PASS test_poll_issues_detects_labeled_issue")
-    return True
+    assert t.kind == "issue_created"
+    assert t.number == 5
+    assert 1001 in state["seen"]["issue_ids"]
+    assert state["watermarks"]["issues_created_after"] == "2026-03-30T10:00:00Z"
 
 
-def _case_poll_issues_skips_already_seen() -> bool:
+def test_poll_issues_skips_already_seen() -> None:
     """poll_new_issues_created_with_label skips issues already in seen set."""
     gh = _mock_gh()
     state = _fresh_state()
@@ -162,17 +141,10 @@ def _case_poll_issues_skips_already_seen() -> bool:
     ]
 
     triggers = poll_new_issues_created_with_label(gh, REPO, TAG, MENTION, state)
-    if len(triggers) != 0:
-        print(
-            f"FAIL test_poll_issues_skips_already_seen: expected 0 triggers, got {len(triggers)}"
-        )
-        return False
-
-    _say("  PASS test_poll_issues_skips_already_seen")
-    return True
+    assert len(triggers) == 0
 
 
-def _case_poll_issues_skips_prs() -> bool:
+def test_poll_issues_skips_prs() -> None:
     """poll_new_issues_created_with_label ignores items with pull_request key."""
     gh = _mock_gh()
     state = _fresh_state()
@@ -192,15 +164,10 @@ def _case_poll_issues_skips_prs() -> bool:
     ]
 
     triggers = poll_new_issues_created_with_label(gh, REPO, TAG, MENTION, state)
-    if len(triggers) != 0:
-        print(f"FAIL test_poll_issues_skips_prs: expected 0, got {len(triggers)}")
-        return False
-
-    _say("  PASS test_poll_issues_skips_prs")
-    return True
+    assert len(triggers) == 0
 
 
-def _case_poll_prs_detects_labeled_pr() -> bool:
+def test_poll_prs_detects_labeled_pr() -> None:
     """poll_new_prs_created_with_label returns a trigger for a labeled PR."""
     gh = _mock_gh()
     state = _fresh_state()
@@ -229,25 +196,13 @@ def _case_poll_prs_detects_labeled_pr() -> bool:
 
     gh.get.side_effect = _gh_get
 
-    # TODO: This needs MENTION
     triggers = poll_new_prs_created_with_label(gh, REPO, TAG, state)
-    if len(triggers) != 1:
-        print(
-            f"FAIL test_poll_prs_detects_labeled_pr: expected 1 trigger, got {len(triggers)}"
-        )
-        return False
-    if triggers[0].kind != "pr_created":
-        print(f"FAIL: expected kind='pr_created', got '{triggers[0].kind}'")
-        return False
-    if 3001 not in state["seen"]["pr_ids"]:
-        print("FAIL: pr_id 3001 not in seen set")
-        return False
-
-    _say("  PASS test_poll_prs_detects_labeled_pr")
-    return True
+    assert len(triggers) == 1
+    assert triggers[0].kind == "pr_created"
+    assert 3001 in state["seen"]["pr_ids"]
 
 
-def _case_poll_comments_triggers_on_mention() -> bool:
+def test_poll_comments_triggers_on_mention() -> None:
     """poll_issue_and_pr_issue_comments triggers on @mention in comment body."""
     gh = _mock_gh()
     state = _fresh_state()
@@ -277,26 +232,13 @@ def _case_poll_comments_triggers_on_mention() -> bool:
     triggers = poll_issue_and_pr_issue_comments(
         gh, REPO, TAG, MENTION, SELF_LOGIN, state
     )
-    if len(triggers) != 1:
-        print(
-            f"FAIL test_poll_comments_triggers_on_mention: expected 1, got {len(triggers)}"
-        )
-        return False
-    if triggers[0].kind != "mention_comment":
-        print(f"FAIL: expected 'mention_comment', got '{triggers[0].kind}'")
-        return False
-    if triggers[0].key != "5001":
-        print(f"FAIL: expected key='5001', got '{triggers[0].key}'")
-        return False
-    if triggers[0].author_association != "COLLABORATOR":
-        print(f"FAIL: expected author_association='COLLABORATOR', got {triggers[0].author_association!r}")
-        return False
-
-    _say("  PASS test_poll_comments_triggers_on_mention")
-    return True
+    assert len(triggers) == 1
+    assert triggers[0].kind == "mention_comment"
+    assert triggers[0].key == "5001"
+    assert triggers[0].author_association == "COLLABORATOR"
 
 
-def _case_poll_comments_triggers_on_labeled_issue() -> bool:
+def test_poll_comments_triggers_on_labeled_issue() -> None:
     """poll_issue_and_pr_issue_comments triggers when parent issue is labeled."""
     gh = _mock_gh()
     state = _fresh_state()
@@ -325,20 +267,11 @@ def _case_poll_comments_triggers_on_labeled_issue() -> bool:
     triggers = poll_issue_and_pr_issue_comments(
         gh, REPO, TAG, MENTION, SELF_LOGIN, state
     )
-    if len(triggers) != 1:
-        print(
-            f"FAIL test_poll_comments_triggers_on_labeled_issue: expected 1, got {len(triggers)}"
-        )
-        return False
-    if triggers[0].kind != "issue_comment":
-        print(f"FAIL: expected 'issue_comment', got '{triggers[0].kind}'")
-        return False
-
-    _say("  PASS test_poll_comments_triggers_on_labeled_issue")
-    return True
+    assert len(triggers) == 1
+    assert triggers[0].kind == "issue_comment"
 
 
-def _case_poll_comments_skips_self() -> bool:
+def test_poll_comments_skips_self() -> None:
     """poll_issue_and_pr_issue_comments skips comments from self_login."""
     gh = _mock_gh()
     state = _fresh_state()
@@ -360,18 +293,11 @@ def _case_poll_comments_skips_self() -> bool:
     triggers = poll_issue_and_pr_issue_comments(
         gh, REPO, TAG, MENTION, SELF_LOGIN, state
     )
-    if len(triggers) != 0:
-        print(f"FAIL test_poll_comments_skips_self: expected 0, got {len(triggers)}")
-        return False
-    if 5003 not in state["seen"]["comment_ids"]:
-        print("FAIL: self-comment should still be added to seen set")
-        return False
-
-    _say("  PASS test_poll_comments_skips_self")
-    return True
+    assert len(triggers) == 0
+    assert 5003 in state["seen"]["comment_ids"]
 
 
-def _case_poll_review_comments_triggers_on_mention() -> bool:
+def test_poll_review_comments_triggers_on_mention() -> None:
     """poll_pr_review_comments triggers on @mention in inline review comment."""
     gh = _mock_gh()
     state = _fresh_state()
@@ -403,20 +329,11 @@ def _case_poll_review_comments_triggers_on_mention() -> bool:
     gh.get.side_effect = _gh_get
 
     triggers = poll_pr_review_comments(gh, REPO, TAG, MENTION, SELF_LOGIN, state)
-    if len(triggers) != 1:
-        print(
-            f"FAIL test_poll_review_comments_triggers_on_mention: expected 1, got {len(triggers)}"
-        )
-        return False
-    if triggers[0].kind != "mention_comment":
-        print(f"FAIL: expected 'mention_comment', got '{triggers[0].kind}'")
-        return False
-
-    _say("  PASS test_poll_review_comments_triggers_on_mention")
-    return True
+    assert len(triggers) == 1
+    assert triggers[0].kind == "mention_comment"
 
 
-def _case_poll_tags_detects_new_tag() -> bool:
+def test_poll_tags_detects_new_tag() -> None:
     """poll_sciencehands_git_tags returns a trigger for a new matching tag."""
     gh = _mock_gh()
     state = _fresh_state()
@@ -427,25 +344,13 @@ def _case_poll_tags_detects_new_tag() -> bool:
     ]
 
     triggers = poll_sciencehands_git_tags(gh, REPO, TAG, state)
-    if len(triggers) != 1:
-        print(f"FAIL test_poll_tags_detects_new_tag: expected 1, got {len(triggers)}")
-        return False
-    if triggers[0].kind != "tag_created":
-        print(f"FAIL: expected 'tag_created', got '{triggers[0].kind}'")
-        return False
-    if "refs/tags/sciencehands-v1.0" not in state["seen"]["tag_refs"]:
-        print("FAIL: tag ref not added to seen set")
-        return False
-    # Non-matching tag should not appear
-    if "refs/tags/v2.0" in state["seen"]["tag_refs"]:
-        print("FAIL: non-matching tag should not be in seen")
-        return False
-
-    _say("  PASS test_poll_tags_detects_new_tag")
-    return True
+    assert len(triggers) == 1
+    assert triggers[0].kind == "tag_created"
+    assert "refs/tags/sciencehands-v1.0" in state["seen"]["tag_refs"]
+    assert "refs/tags/v2.0" not in state["seen"]["tag_refs"]
 
 
-def _case_poll_tags_skips_seen() -> bool:
+def test_poll_tags_skips_seen() -> None:
     """poll_sciencehands_git_tags skips tags already in seen set."""
     gh = _mock_gh()
     state = _fresh_state()
@@ -456,19 +361,13 @@ def _case_poll_tags_skips_seen() -> bool:
     ]
 
     triggers = poll_sciencehands_git_tags(gh, REPO, TAG, state)
-    if len(triggers) != 0:
-        print(f"FAIL test_poll_tags_skips_seen: expected 0, got {len(triggers)}")
-        return False
-
-    _say("  PASS test_poll_tags_skips_seen")
-    return True
+    assert len(triggers) == 0
 
 
-def _case_dispatch_triggers_dry_run(tmp_path: Path) -> bool:
+def test_dispatch_triggers_dry_run(tmp_path: Path) -> None:
     """dispatch_triggers with dry_run=True prints intent without starting sessions."""
     from sciencehands.app.session_manager import SessionManager, SessionRegistry
 
-    tmp_path.mkdir(parents=True, exist_ok=True)
     registry_path = tmp_path / "registry.json"
     registry = SessionRegistry(path=registry_path)
     session_mgr = SessionManager(
@@ -488,36 +387,21 @@ def _case_dispatch_triggers_dry_run(tmp_path: Path) -> bool:
         number=5,
     )
 
-    import io
-    from contextlib import redirect_stdout
-
-    buf = io.StringIO()
-    with redirect_stdout(buf):
-        dispatch_triggers(
-            triggers=[trigger],
-            session_mgr=session_mgr,
-            runner_script_path=str(tmp_path / "runner.py"),
-            dry_run=True,
-            agent_role_config="default.yaml",
-            execution_environment="default",
-        )
-
-    output = buf.getvalue()
-    if "[dry-run]" not in output and len(session_mgr.registry.sessions) == 0:
-        # dispatch may have been rejected (no active sessions to route to) — that's fine
-        _say(
-            "  (trigger was rejected by session_mgr routing — acceptable in unit test)"
-        )
-
-    _say("  PASS test_dispatch_triggers_dry_run")
-    return True
+    dispatch_triggers(
+        triggers=[trigger],
+        session_mgr=session_mgr,
+        runner_script_path=str(tmp_path / "runner.py"),
+        dry_run=True,
+        agent_role_config="default.yaml",
+        execution_environment="default",
+    )
+    assert len(session_mgr.registry.sessions) == 0
 
 
-def _case_dispatch_triggers_deduplicates_by_key(tmp_path: Path) -> bool:
+def test_dispatch_triggers_deduplicates_by_key(tmp_path: Path) -> None:
     """dispatch_triggers drops duplicate trigger keys before routing."""
     from sciencehands.app.session_manager import SessionManager, SessionRegistry
 
-    tmp_path.mkdir(parents=True, exist_ok=True)
     registry = SessionRegistry(path=tmp_path / "registry.json")
     session_mgr = SessionManager(
         agent_role=AgentRole.COADVISOR.value,
@@ -559,27 +443,12 @@ def _case_dispatch_triggers_deduplicates_by_key(tmp_path: Path) -> bool:
         execution_environment="default",
     )
 
-    if session_mgr.route_trigger.call_count != 1:
-        print(
-            "FAIL test_dispatch_triggers_deduplicates_by_key: "
-            f"expected 1 routed trigger, got {session_mgr.route_trigger.call_count}"
-        )
-        return False
-    routed_trigger = session_mgr.route_trigger.call_args.args[0]
-    if routed_trigger != trigger1:
-        print(
-            "FAIL test_dispatch_triggers_deduplicates_by_key: "
-            f"expected trigger {trigger1!r}, got {routed_trigger!r}"
-        )
-        return False
-
-    _say("  PASS test_dispatch_triggers_deduplicates_by_key")
-    return True
+    assert session_mgr.route_trigger.call_count == 1
+    assert session_mgr.route_trigger.call_args.args[0] == trigger1
 
 
-def _case_state_persistence(tmp_path: Path) -> bool:
+def test_state_persistence(tmp_path: Path) -> None:
     """save_state and load_state round-trip correctly."""
-    tmp_path.mkdir(parents=True, exist_ok=True)
     state_path = tmp_path / "state.json"
     original = _fresh_state()
     original["watermarks"]["issues_created_after"] = "2026-03-30T10:00:00Z"
@@ -587,37 +456,23 @@ def _case_state_persistence(tmp_path: Path) -> bool:
 
     save_state(state_path, original)
 
-    if not state_path.exists():
-        print("FAIL test_state_persistence: state file not written")
-        return False
-
+    assert state_path.exists()
     loaded = load_state(state_path)
-    if loaded["watermarks"]["issues_created_after"] != "2026-03-30T10:00:00Z":
-        print("FAIL: watermark not preserved after save/load")
-        return False
-    if set(loaded["seen"]["issue_ids"]) != {1001, 1002}:
-        print("FAIL: seen issue IDs not preserved after save/load")
-        return False
-    if "updated_at" not in loaded.get("meta", {}):
-        print("FAIL: meta.updated_at not set by save_state")
-        return False
-
-    _say("  PASS test_state_persistence")
-    return True
+    assert loaded["watermarks"]["issues_created_after"] == "2026-03-30T10:00:00Z"
+    assert set(loaded["seen"]["issue_ids"]) == {1001, 1002}
+    assert "updated_at" in loaded.get("meta", {})
 
 
-def _case_full_poll_cycle(tmp_path: Path) -> bool:
-    """
-    Simulates one complete daemon loop iteration:
+def test_full_poll_cycle(tmp_path: Path) -> None:
+    """Simulates one complete daemon loop iteration:
       - Mock GH returns one new labeled issue
       - State is updated with the new seen ID and watermark
       - Triggers are dispatched (dry_run=True)
       - scan_all_outboxes returns nothing (no agent sessions active)
     """
     from sciencehands.app.session_manager import SessionManager, SessionRegistry
-    from sciencehands.app.actions import scan_all_outboxes, execute_actions
+    from sciencehands.app.actions import scan_all_outboxes
 
-    tmp_path.mkdir(parents=True, exist_ok=True)
     state_path = tmp_path / "state.json"
     registry_path = tmp_path / "registry.json"
     state = _fresh_state()
@@ -672,12 +527,8 @@ def _case_full_poll_cycle(tmp_path: Path) -> bool:
     triggers += poll_pr_review_comments(gh, REPO, TAG, MENTION, SELF_LOGIN, state)
     triggers += poll_sciencehands_git_tags(gh, REPO, TAG, state)
 
-    if len(triggers) != 1:
-        print(f"FAIL test_full_poll_cycle: expected 1 trigger, got {len(triggers)}")
-        return False
-    if triggers[0].kind != "issue_created":
-        print(f"FAIL: expected 'issue_created', got '{triggers[0].kind}'")
-        return False
+    assert len(triggers) == 1
+    assert triggers[0].kind == "issue_created"
 
     # Save state (as daemon does when triggers are found)
     save_state(state_path, state)
@@ -695,71 +546,35 @@ def _case_full_poll_cycle(tmp_path: Path) -> bool:
     save_state(state_path, state)
 
     # Outbox scan — no sessions active, should return empty
-    outbox_actions = scan_all_outboxes(session_mgr)
-    if outbox_actions:
-        print(
-            f"FAIL test_full_poll_cycle: expected 0 outbox actions, got {len(outbox_actions)}"
-        )
-        return False
+    assert scan_all_outboxes(session_mgr) == []
 
     # Verify state was persisted
     persisted = load_state(state_path)
-    if 9001 not in persisted["seen"]["issue_ids"]:
-        print("FAIL: issue_id 9001 not in persisted state")
-        return False
-    if persisted["watermarks"]["issues_created_after"] != "2026-03-30T15:00:00Z":
-        print("FAIL: watermark not persisted correctly")
-        return False
+    assert 9001 in persisted["seen"]["issue_ids"]
+    assert persisted["watermarks"]["issues_created_after"] == "2026-03-30T15:00:00Z"
 
     # Second poll cycle — same issue should NOT produce triggers (already seen)
     state2 = load_state(state_path)
-    triggers2 = poll_new_issues_created_with_label(gh, REPO, TAG, MENTION, state2)
-    if len(triggers2) != 0:
-        print(
-            f"FAIL: second cycle should produce 0 triggers (idempotency), got {len(triggers2)}"
-        )
-        return False
-
-    _say("  PASS test_full_poll_cycle")
-    return True
+    assert poll_new_issues_created_with_label(gh, REPO, TAG, MENTION, state2) == []
 
 
-def _case_utility_functions() -> bool:
+def test_utility_functions() -> None:
     """Tests for helper utilities: contains_mention, label_matches_sciencehands, parse_iso."""
-    errors = []
+    assert contains_mention("hey @sciencehands help!", "@sciencehands")
+    assert not contains_mention("no mention here", "@sciencehands")
+    assert contains_mention("HEY @SCIENCEHANDS!", "@sciencehands")
+    assert not contains_mention(None, "@sciencehands")
 
-    if not contains_mention("hey @sciencehands help!", "@sciencehands"):
-        errors.append("contains_mention: should match")
-    if contains_mention("no mention here", "@sciencehands"):
-        errors.append("contains_mention: should not match")
-    if not contains_mention("HEY @SCIENCEHANDS!", "@sciencehands"):
-        errors.append("contains_mention: should be case-insensitive")
-    if contains_mention(None, "@sciencehands"):
-        errors.append("contains_mention: should handle None")
-
-    if not label_matches_sciencehands("sciencehands", "sciencehands"):
-        errors.append("label_matches: exact match should work")
-    if not label_matches_sciencehands("sciencehands-v2", "sciencehands"):
-        errors.append("label_matches: prefix match should work")
-    if label_matches_sciencehands("unrelated", "sciencehands"):
-        errors.append("label_matches: unrelated should not match")
+    assert label_matches_sciencehands("sciencehands", "sciencehands")
+    assert label_matches_sciencehands("sciencehands-v2", "sciencehands")
+    assert not label_matches_sciencehands("unrelated", "sciencehands")
 
     dt = parse_iso("2026-02-11T22:35:31Z")
-    if dt.year != 2026 or dt.month != 2 or dt.day != 11:
-        errors.append(f"parse_iso: unexpected date {dt}")
-
-    if errors:
-        for e in errors:
-            print(f"  FAIL test_utility_functions: {e}")
-        return False
-
-    _say("  PASS test_utility_functions")
-    return True
+    assert (dt.year, dt.month, dt.day) == (2026, 2, 11)
 
 
-def _case_prime_discussion_prevents_replay() -> bool:
-    """
-    Regression test for issue #69: restarting the daemon on a repo with a
+def test_prime_discussion_prevents_replay() -> None:
+    """Regression test for issue #69: restarting the daemon on a repo with a
     pre-existing discussion thread replays all existing comments.
 
     Simulates the migration scenario where the state has watermarks set (not
@@ -804,7 +619,6 @@ def _case_prime_discussion_prevents_replay() -> bool:
     new_id = "DC_kwDO_4"
 
     # -- Part 1: capture baseline behavior before priming --
-    # Older behavior replayed all 3 comments; newer behavior may already avoid replay.
     gh.graphql.return_value = {
         "repository": {
             "discussion": {
@@ -823,13 +637,7 @@ def _case_prime_discussion_prevents_replay() -> bool:
         }
     }
     bug_triggers = poll_team_discussion_comments(gh, REPO, SELF_LOGIN, state)
-    if len(bug_triggers) not in (0, 3):
-        print(
-            f"FAIL test_prime_discussion_prevents_replay: "
-            f"expected baseline trigger count of 0 (fixed) or 3 (legacy bug), "
-            f"got {len(bug_triggers)}"
-        )
-        return False
+    assert len(bug_triggers) in (0, 3)
 
     # Reset seen IDs to simulate a fresh restart (state file lost).
     state["seen"]["discussion_comment_ids"] = []
@@ -845,14 +653,7 @@ def _case_prime_discussion_prevents_replay() -> bool:
         }
     }
     _prime_discussion_comments(gh, REPO, state)
-
-    if set(state["seen"]["discussion_comment_ids"]) != set(existing_ids):
-        print(
-            f"FAIL test_prime_discussion_prevents_replay: "
-            f"priming did not snapshot correct IDs: "
-            f"{state['seen']['discussion_comment_ids']}"
-        )
-        return False
+    assert set(state["seen"]["discussion_comment_ids"]) == set(existing_ids)
 
     # -- Part 3: first poll after priming — only the NEW comment should trigger --
     gh.graphql.return_value = {
@@ -882,90 +683,8 @@ def _case_prime_discussion_prevents_replay() -> bool:
     }
     triggers = poll_team_discussion_comments(gh, REPO, SELF_LOGIN, state)
 
-    if len(triggers) != 1:
-        print(
-            f"FAIL test_prime_discussion_prevents_replay: "
-            f"expected 1 trigger after priming, got {len(triggers)}"
-        )
-        return False
-    if triggers[0].key != f"disc_comment_{new_id}":
-        print(
-            f"FAIL test_prime_discussion_prevents_replay: "
-            f"unexpected trigger key {triggers[0].key!r}, expected disc_comment_{new_id!r}"
-        )
-        return False
-
-    _say("  PASS test_prime_discussion_prevents_replay")
-    return True
-
-
-# ---------------------------------------------------------------------------
-# Pytest wrappers
-# ---------------------------------------------------------------------------
-
-
-def test_utility_functions() -> None:
-    assert _case_utility_functions()
-
-
-def test_poll_issues_detects_labeled_issue() -> None:
-    assert _case_poll_issues_detects_labeled_issue()
-
-
-def test_poll_issues_skips_already_seen() -> None:
-    assert _case_poll_issues_skips_already_seen()
-
-
-def test_poll_issues_skips_prs() -> None:
-    assert _case_poll_issues_skips_prs()
-
-
-def test_poll_prs_detects_labeled_pr() -> None:
-    assert _case_poll_prs_detects_labeled_pr()
-
-
-def test_poll_comments_triggers_on_mention() -> None:
-    assert _case_poll_comments_triggers_on_mention()
-
-
-def test_poll_comments_triggers_on_labeled_issue() -> None:
-    assert _case_poll_comments_triggers_on_labeled_issue()
-
-
-def test_poll_comments_skips_self() -> None:
-    assert _case_poll_comments_skips_self()
-
-
-def test_poll_review_comments_triggers_on_mention() -> None:
-    assert _case_poll_review_comments_triggers_on_mention()
-
-
-def test_poll_tags_detects_new_tag() -> None:
-    assert _case_poll_tags_detects_new_tag()
-
-
-def test_poll_tags_skips_seen() -> None:
-    assert _case_poll_tags_skips_seen()
-
-
-def test_dispatch_triggers_dry_run(tmp_path: Path) -> None:
-    assert _case_dispatch_triggers_dry_run(tmp_path)
-
-
-def test_dispatch_triggers_deduplicates_by_key(tmp_path: Path) -> None:
-    assert _case_dispatch_triggers_deduplicates_by_key(tmp_path)
-
-
-def test_state_persistence(tmp_path: Path) -> None:
-    assert _case_state_persistence(tmp_path)
-
-
-def test_full_poll_cycle(tmp_path: Path) -> None:
-    assert _case_full_poll_cycle(tmp_path)
-
-
-def test_prime_discussion_prevents_replay() -> None:
-    assert _case_prime_discussion_prevents_replay()
+    assert len(triggers) == 1
+    assert triggers[0].key == f"disc_comment_{new_id}"
 
 
 def test_poll_issues_created_at_equal_watermark_is_ignored() -> None:
@@ -1109,51 +828,3 @@ def test_poll_team_discussion_comments_graphql_error_returns_empty() -> None:
         gh.graphql.side_effect = RuntimeError("boom")
         triggers = poll_team_discussion_comments(gh, REPO, SELF_LOGIN, state)
     assert triggers == []
-
-
-@pytest.mark.parametrize(
-    "name,case",
-    [
-        ("utility functions", _case_utility_functions),
-        ("poll_issues detects labeled issue", _case_poll_issues_detects_labeled_issue),
-        ("poll_issues skips already seen", _case_poll_issues_skips_already_seen),
-        ("poll_issues skips PRs", _case_poll_issues_skips_prs),
-        ("poll_prs detects labeled PR", _case_poll_prs_detects_labeled_pr),
-        (
-            "poll_comments triggers on mention",
-            _case_poll_comments_triggers_on_mention,
-        ),
-        (
-            "poll_comments triggers on label",
-            _case_poll_comments_triggers_on_labeled_issue,
-        ),
-        ("poll_comments skips self", _case_poll_comments_skips_self),
-        (
-            "poll_review_comments on mention",
-            _case_poll_review_comments_triggers_on_mention,
-        ),
-        ("poll_tags detects new tag", _case_poll_tags_detects_new_tag),
-        ("poll_tags skips seen", _case_poll_tags_skips_seen),
-        ("prime discussion prevents replay", _case_prime_discussion_prevents_replay),
-    ],
-    ids=lambda case: case if isinstance(case, str) else None,
-)
-def test_legacy_poll_cases_without_tmp_path(name, case) -> None:
-    assert case(), f"legacy poller case failed: {name}"
-
-
-@pytest.mark.parametrize(
-    "name,case,workdir",
-    [
-        ("dispatch dry_run", _case_dispatch_triggers_dry_run, "dispatch"),
-        (
-            "dispatch deduplicates keys",
-            _case_dispatch_triggers_deduplicates_by_key,
-            "dispatch-dedup",
-        ),
-        ("state persistence", _case_state_persistence, "state"),
-        ("full poll cycle", _case_full_poll_cycle, "cycle"),
-    ],
-)
-def test_legacy_poll_cases_with_tmp_path(name, case, workdir, tmp_path: Path) -> None:
-    assert case(tmp_path / workdir), f"legacy poller case failed: {name}"

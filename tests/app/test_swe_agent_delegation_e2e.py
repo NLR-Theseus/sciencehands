@@ -80,6 +80,13 @@ def test_swe_agent_delegation_lifecycle(tmp_path: Path, monkeypatch: pytest.Monk
     run_root = tmp_path / "runs"
     monkeypatch.setenv("SCIENCEHANDS_RUN_ROOT", str(run_root))
     monkeypatch.setenv("SCIENCEHANDS_PERSIST_CONVERSATIONS", "1")
+    from sciencehands import settings as sh_settings
+
+    secrets_path = sh_settings.secrets_env_file()
+    secrets_path.parent.mkdir(parents=True, exist_ok=True)
+    secrets_path.write_text(f"GH_TOKEN={os.environ['GH_TOKEN']}\n", encoding="utf-8")
+    secrets_path.chmod(0o600)
+    monkeypatch.setenv("SCIENCEHANDS_HOME", str(secrets_path.parent))
     registry = SessionRegistry(path=tmp_path / "sessions.json")
     manager = SessionManager(registry=registry, max_cosolvers=0, max_swe_agents=1)
     runner = str(Path(__file__).resolve().parents[2] / "sciencehands/app/base_runner.py")

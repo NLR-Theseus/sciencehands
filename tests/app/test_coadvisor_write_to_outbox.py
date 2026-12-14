@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """
 E2E Test: Co-Advisor deploys a Co-Solver via outbox action.
 
@@ -10,22 +9,16 @@ This test:
   5. Checks /workspace/outbox/ inside the container for a valid launch_cosolver action
   6. Validates the action JSON schema
 
-Usage:
-    # Set required env vars first (or they'll be read from the environment)
+Run:
     export GH_TOKEN=ghp_...
     export LLM_API_KEY=sk-...
+    export SCIENCEHANDS_AGENT_SERVER_IMAGE=ghcr.io/nlr-theseus/agent-server-source-theseus:<VERSION>
 
-    python test_coadvisor_deploys_cosolver.py \
-        --repo NLR-Theseus/discoverybench_assistant_polling_testing \
-        [--server-image ghcr.io/nlr-theseus/agent-server-source-theseus:<VERSION>] \
-        [--port 8010] \
-        [--timeout 120]
-
+    pytest tests/app/test_coadvisor_write_to_outbox.py --run-integration -s
 """
 
 from __future__ import annotations
 
-import argparse
 import asyncio
 import json
 import os
@@ -35,12 +28,12 @@ from typing import Any
 
 import pytest
 
+from sciencehands import settings
 from sciencehands.agents import ScienceHandsAgent
 from sciencehands.common import detect_platform, load_yaml
+from tests.live_support import configured_llm_base_url, require_live_environment
 
-# Add repository root to path so we can import sciencehands modules
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-# sys.path.insert(0, str(PROJECT_ROOT))
 
 
 def _cmd_output(result: Any) -> str:
@@ -175,28 +168,21 @@ def _run_communication_mcp_contract_tests() -> None:
 def run_test(
     repo: str,
     server_image: str,
-    port: int,
+    port: int | None,
     timeout_s: int,
-) -> bool:
-    """
-    Run the E2E test. Returns True if passed, False if failed.
-    """
+    tmp_path: Path,
+) -> None:
+    """Run the E2E test."""
     from openhands.sdk import LLM, Conversation, RemoteConversation
     from openhands.workspace import DockerWorkspace
     from pydantic import SecretStr
 
     gh_token = os.environ.get("GH_TOKEN", "")
     llm_api_key = os.environ.get("LLM_API_KEY", "")
-    llm_model = os.getenv(
-        "LLM_MODEL", "litellm_proxy/us.anthropic.claude-sonnet-4-5-20250929-v1:0"
-    )
-    llm_base_url = os.getenv("LLM_BASE_URL", "http://host.docker.internal:4000/")
-    if not gh_token:
-        print("FAIL: GH_TOKEN not set")
-        return False
-    if not llm_api_key:
-        print("FAIL: LLM_API_KEY not set")
-        return False
+    llm_model = os.getenv("LLM_MODEL", "litellm_proxy/gpt-5-mini")
+    llm_base_url = configured_llm_base_url(os.environ)
+    assert gh_token, "GH_TOKEN not set"
+    assert llm_api_key, "LLM_API_KEY not set"
 
     owner, repo_name = repo.split("/", 1)
 
@@ -217,6 +203,10 @@ def run_test(
         drop_params=True,
     )
 
+    secrets_file = tmp_path / "secrets.env"
+    secrets_file.write_text("", encoding="utf-8")
+    secrets_file.chmod(0o644)
+
     # --- Volumes (aligned with production runner mounts) ---
     system_prompt_dir = (
         f"{PROJECT_ROOT}/sciencehands/agents/prompts/coadvisor:"
@@ -234,6 +224,7 @@ def run_test(
         system_prompt_dir,
         shared_prompts_dir,
         skills_dir,
+        f"{secrets_file}:/run/secrets/secrets.env:ro",
     ]
 
     # --- DockerWorkspace ---
@@ -287,9 +278,11 @@ def run_test(
             / "default.yaml"
         )
         agent_config = load_yaml(config_path)
-        if not isinstance(agent_config, dict) or not agent_config:
-            print(f"FAIL: invalid or empty role config at {config_path}")
-            return False
+        assert isinstance(agent_config, dict) and agent_config, (
+            f"invalid or empty role config at {config_path}"
+        )
+        agent_config["default"]["model"] = llm_model
+        agent_config["default"]["condenser_model"] = llm_model
 
         agent_builder = ScienceHandsAgent(
             role="coadvisor",
@@ -323,13 +316,12 @@ def run_test(
         )
 
         if not ls_result.strip():
-            print("FAIL: No JSON action files found in /workspace/outbox/")
-            # Dump what IS in outbox for debugging
             all_files = _cmd_output(
                 workspace.execute_command("ls -la /workspace/outbox/ 2>&1")
             )
-            print(f"  Outbox contents: {all_files.strip()}")
-            return False
+            pytest.fail(
+                f"No JSON action files found in /workspace/outbox/ (contents: {all_files.strip()})"
+            )
 
         # --- Read and validate each action file ---
         action_files = [f.strip() for f in ls_result.strip().split("\n") if f.strip()]
@@ -344,9 +336,7 @@ def run_test(
             try:
                 action = json.loads(content.strip())
             except json.JSONDecodeError as e:
-                print(f"FAIL: {fname} is not valid JSON: {e}")
-                print(f"  Content: {content[:200]}")
-                return False
+                pytest.fail(f"{fname} is not valid JSON: {e} (content: {content[:200]})")
 
             print(f"\n[test] Validating {fname}:")
             print(f"  action: {action.get('action')}")
@@ -355,9 +345,7 @@ def run_test(
                 found_launch_cosolver = True
                 payload = action.get("payload", {})
 
-                # Validate required fields
                 errors = []
-
                 if "task_description" not in payload:
                     errors.append("missing payload.task_description")
                 elif not payload["task_description"].strip():
@@ -370,15 +358,6 @@ def run_test(
                 else:
                     print(f"  issue_url: {payload['issue_url']}")
 
-                # if "issue_number" not in payload:
-                #     errors.append("missing payload.issue_number")
-                # else:
-                #     print(f"  issue_number: {payload['issue_number']}")
-
-                # Validate types
-                # if "issue_number" in payload and not isinstance(payload["issue_number"], int):
-                #     errors.append(f"payload.issue_number should be int, got {type(payload['issue_number']).__name__}")
-
                 if "issue_url" in payload and not payload["issue_url"].startswith(
                     "https://github.com/"
                 ):
@@ -386,24 +365,17 @@ def run_test(
                         f"payload.issue_url doesn't look like a GitHub URL: {payload['issue_url']}"
                     )
 
-                if errors:
-                    print(f"FAIL: Validation errors:")
-                    for e in errors:
-                        print(f"  - {e}")
-                    return False
-
-                print(f"  ✅ launch_cosolver action is valid!")
+                assert not errors, f"Validation errors: {errors}"
+                print("  ✅ launch_cosolver action is valid!")
 
             elif action.get("action") == "update_status":
                 print(f"  status: {action.get('payload', {}).get('status')}")
-                print(f"  ✅ update_status action is valid")
+                print("  ✅ update_status action is valid")
 
             else:
                 print(f"  ⚠️ Unknown action type: {action.get('action')}")
 
-        if not found_launch_cosolver:
-            print("\nFAIL: No launch_cosolver action found in outbox")
-            return False
+        assert found_launch_cosolver, "No launch_cosolver action found in outbox"
 
         # --- Cleanup ---
         try:
@@ -411,88 +383,24 @@ def run_test(
         except Exception:
             pass
 
-    print("\n" + "=" * 60)
-    print("PASS: Coadvisor successfully created a launch_cosolver outbox action")
-    print("=" * 60)
-    return True
-
-
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
-
 
 @pytest.mark.integration
 @pytest.mark.docker
 @pytest.mark.llm
 @pytest.mark.network
 @pytest.mark.slow
-def test_coadvisor_writes_launch_cosolver_action_e2e() -> None:
-    if not os.environ.get("GH_TOKEN"):
-        pytest.skip("GH_TOKEN is required for coadvisor outbox integration test")
-    if not os.environ.get("LLM_API_KEY"):
-        pytest.skip("LLM_API_KEY is required for coadvisor outbox integration test")
-    if not os.getenv("SCIENCEHANDS_AGENT_SERVER_IMAGE"):
-        pytest.skip(
-            "SCIENCEHANDS_AGENT_SERVER_IMAGE is required for DockerWorkspace integration test"
-        )
+def test_coadvisor_writes_launch_cosolver_action_e2e(tmp_path: Path) -> None:
+    require_live_environment(("GH_TOKEN", "LLM_API_KEY"), executables=("docker",))
+    server_image = os.getenv(
+        "SCIENCEHANDS_AGENT_SERVER_IMAGE", settings.DEFAULT_AGENT_SERVER_IMAGE
+    )
 
     _run_communication_mcp_contract_tests()
-    assert run_test(
+    port_env = os.getenv("SCIENCEHANDS_E2E_PORT")
+    run_test(
         repo=os.getenv("REPO", "NLR-Theseus/discoverybench_assistant_polling_testing"),
-        server_image=os.getenv("SCIENCEHANDS_AGENT_SERVER_IMAGE", ""),
-        port=int(os.getenv("SCIENCEHANDS_E2E_PORT", "8010")),
+        server_image=server_image,
+        port=int(port_env) if port_env else None,
         timeout_s=int(os.getenv("SCIENCEHANDS_E2E_TIMEOUT", "120")),
+        tmp_path=tmp_path,
     )
-
-
-def main():
-    ap = argparse.ArgumentParser(
-        description="E2E Test: Co-Advisor deploys Co-Solver via outbox"
-    )
-    ap.add_argument(
-        "--repo", default="NLR-Theseus/discoverybench_assistant_polling_testing"
-    )
-    ap.add_argument(
-        "--server-image",
-        default=os.getenv(
-            "SCIENCEHANDS_AGENT_SERVER_IMAGE",
-        ),
-    )
-    ap.add_argument("--port", type=int, default=8010)
-    ap.add_argument(
-        "--timeout", type=int, default=120, help="Max seconds for conversation"
-    )
-    ap.add_argument(
-        "--skip-mcp-contract-tests",
-        action="store_true",
-        help="Skip local contract checks for MCP tool wrapper forwarding.",
-    )
-    args = ap.parse_args()
-
-    print("=" * 60)
-    print("E2E Test: Co-Advisor deploys Co-Solver")
-    print("=" * 60)
-    print(f"  Repo: {args.repo}")
-    print(f"  Image: {args.server_image}")
-    print(f"  Port: {args.port}")
-    print(f"  Timeout: {args.timeout}s")
-    print(f"  Platform: {detect_platform()}")
-    print()
-
-    if not args.skip_mcp_contract_tests:
-        print("[test] Running local MCP wrapper contract checks...")
-        _run_communication_mcp_contract_tests()
-
-    passed = run_test(
-        repo=args.repo,
-        server_image=args.server_image,
-        port=args.port,
-        timeout_s=args.timeout,
-    )
-
-    sys.exit(0 if passed else 1)
-
-
-if __name__ == "__main__":
-    main()

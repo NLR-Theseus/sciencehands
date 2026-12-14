@@ -280,6 +280,105 @@ def _install_gh_token_wrapper(workspace, gh_host: Optional[str] = None) -> None:
         raise RuntimeError("Failed to install GitHub App gh wrapper")
 
 
+def _container_auth_volume(auth: GitHubAuth, auth_dir_host: Path) -> Optional[str]:
+    """Return the read-only rotating-token bind mount for App auth, or None."""
+    if not auth.app_auth:
+        return None
+    # Mount the DIRECTORY, never the file: rotation is an atomic rename, which
+    # swaps the inode — a file-level bind mount pins the original inode, so
+    # agents would keep reading the very first token long after it expired.
+    container_auth_dir = auth_dir_host / "container"
+    if not (container_auth_dir / "gh_token").is_file():
+        raise RuntimeError(
+            "Container-readable GitHub App token is missing; restart the "
+            "daemon with the updated token publisher before launching agents."
+        )
+    return f"{container_auth_dir}:{CONTAINER_AUTH_DIR}:ro"
+
+
+def _configure_container_git_and_auth(
+    workspace,
+    *,
+    auth: GitHubAuth,
+    owner: str,
+    repo_name: str,
+    gh_host: str,
+    agent_name: str,
+    identity: Optional[str] = None,
+    heartbeat_mode: str = "dynamic",
+) -> None:
+    """Configure git credentials, shell env, optional gh wrapper, and clone the repo."""
+    gh_token = auth.token
+    app_auth = auth.app_auth
+    auth_url = ghhost.clone_url(
+        f"{owner}/{repo_name}", None if app_auth else gh_token, gh_host
+    )
+    if app_auth:
+        # App installation tokens expire in ~1h, so never bake one into
+        # ~/.git-credentials — a long session's `git push` would fail partway
+        # through. This helper re-reads the mounted token on every git call.
+        cred_helper = (
+            "!f() { echo username=x-access-token; "
+            f"echo password=$(cat {CONTAINER_GH_TOKEN_FILE}); }}; f"
+        )
+        workspace.execute_command(
+            f"git config --global credential.helper '{cred_helper}'"
+        )
+    else:  # a static token that never rotates: the advisor's own identity
+        workspace.execute_command("git config --global credential.helper store")
+        workspace.execute_command(
+            f"echo '{ghhost.credential_url(gh_token, gh_host)}' > ~/.git-credentials"
+        )
+    workspace.execute_command("git config --global user.name 'ScienceHands Agent'")
+    workspace.execute_command(
+        "git config --global user.email 'sciencehands@noreply.github.com'"
+    )
+    workspace.execute_command(f"echo 'export GH_TOKEN={gh_token}' >> ~/.bashrc")
+    workspace.execute_command(f"echo 'export GITHUB_TOKEN={gh_token}' >> ~/.bashrc")
+    if not ghhost.is_dotcom(gh_host):
+        # Point gh, git, and the MCP servers in the container at the same host.
+        # gh honors GH_TOKEN on github.com only; elsewhere it reads
+        # GH_ENTERPRISE_TOKEN, so the token is exported under both names.
+        for name in ("GH_HOST", ghhost.HOST_ENV):
+            workspace.execute_command(f"echo 'export {name}={gh_host}' >> ~/.bashrc")
+        for name in ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
+            workspace.execute_command(f"echo 'export {name}={gh_token}' >> ~/.bashrc")
+    if auth.advisor_identity:
+        workspace.execute_command(
+            f"echo 'export {GH_TOKEN_FILE_ENV}={auth.token_file}' >> ~/.bashrc"
+        )
+    if app_auth:
+        _install_gh_token_wrapper(workspace, gh_host)
+    # The team Identity this instance embodies, so its GitHub comments can be
+    # signed with it (read by post_issue_PR_comment). Absent for generic
+    # cosolvers, swe-agents, and the coadvisor. Sourced by `bash -lc` like GH_TOKEN.
+    if identity:
+        # Quote both levels: the exported VALUE (so a space/metachar can't break
+        # the export when ~/.bashrc is sourced) and the whole `echo` argument (so
+        # `identity` can't break out of the command). `identity` comes from the
+        # LLM-chosen delegation payload, so treat it as untrusted.
+        export_line = f"export SCIENCEHANDS_IDENTITY={shlex.quote(identity)}"
+        workspace.execute_command(f"echo {shlex.quote(export_line)} >> ~/.bashrc")
+    # Always export the agent role so post_issue_PR_comment can sign comments
+    # for roles that don't carry a per-cosolver identity (coadvisor, simulated_research_advisor).
+    role_export = f"export SCIENCEHANDS_AGENT_ROLE={shlex.quote(agent_name)}"
+    workspace.execute_command(f"echo {shlex.quote(role_export)} >> ~/.bashrc")
+    # In static heartbeat mode the coadvisor must not pace the heartbeat, so
+    # ablate `schedule_next_heartbeat` in its MCP server. We reuse the standard
+    # ablation knob (SCIENCEHANDS_ABLATE_TOOLS → parse_ablate), merging with any
+    # existing value. Sourced by the MCP server's `bash -lc`, same as GH_TOKEN.
+    if str(heartbeat_mode).strip().lower() == "static":
+        workspace.execute_command(
+            "echo 'export SCIENCEHANDS_ABLATE_TOOLS="
+            '"schedule_next_heartbeat${SCIENCEHANDS_ABLATE_TOOLS:+,$SCIENCEHANDS_ABLATE_TOOLS}"'
+            "' >> ~/.bashrc"
+        )
+    # Clone repo into /workspace/project/<repo_name> — the agent's working directory
+    workspace.execute_command(
+        f"git clone {auth_url} /workspace/project/{repo_name} 2>&1"
+    )
+
+
 def _resolve_role_config_filename(agent_name: str) -> str:
     """Select the active team or default role-config filename.
 
@@ -1857,20 +1956,12 @@ def run_agent_session(
             f"[runner] [{agent_name}] developer prompt/skill overlay enabled: "
             f"{CONTAINER_DEVELOPER_OVERLAY_ROOT}"
         )
-    if app_auth:
-        # Mount the DIRECTORY, never the file: rotation is an atomic rename, which
-        # swaps the inode — a file-level bind mount pins the original inode, so
-        # agents would keep reading the very first token long after it expired.
-        container_auth_dir = auth_dir_host / "container"
-        if not (container_auth_dir / "gh_token").is_file():
-            raise RuntimeError(
-                "Container-readable GitHub App token is missing; restart the "
-                "daemon with the updated token publisher before launching agents."
-            )
-        volumes.append(f"{container_auth_dir}:{CONTAINER_AUTH_DIR}:ro")
+    auth_volume = _container_auth_volume(auth, auth_dir_host)
+    if auth_volume:
+        volumes.append(auth_volume)
         print(
             f"[runner] [{agent_name}] GitHub App auth: mounting rotating token dir "
-            f"{container_auth_dir} -> {CONTAINER_AUTH_DIR}"
+            f"{auth_dir_host / 'container'} -> {CONTAINER_AUTH_DIR}"
         )
     forward_env = [
         "MCP_TOOL_TIMEOUT_SECONDS",
@@ -1914,77 +2005,15 @@ def run_agent_session(
         )
 
         # Set up container: credentials + repo clone
-        auth_url = ghhost.clone_url(
-            f"{owner}/{repo_name}", None if app_auth else gh_token, gh_host
-        )
-        if app_auth:
-            # App installation tokens expire in ~1h, so never bake one into
-            # ~/.git-credentials — a long session's `git push` would fail partway
-            # through. This helper re-reads the mounted token on every git call.
-            cred_helper = (
-                "!f() { echo username=x-access-token; "
-                f"echo password=$(cat {CONTAINER_GH_TOKEN_FILE}); }}; f"
-            )
-            workspace.execute_command(
-                f"git config --global credential.helper '{cred_helper}'"
-            )
-        else:  # a static token that never rotates: the advisor's own identity
-            workspace.execute_command("git config --global credential.helper store")
-            workspace.execute_command(
-                f"echo '{ghhost.credential_url(gh_token, gh_host)}' > ~/.git-credentials"
-            )
-        workspace.execute_command("git config --global user.name 'ScienceHands Agent'")
-        workspace.execute_command(
-            "git config --global user.email 'sciencehands@noreply.github.com'"
-        )
-        workspace.execute_command(f"echo 'export GH_TOKEN={gh_token}' >> ~/.bashrc")
-        workspace.execute_command(f"echo 'export GITHUB_TOKEN={gh_token}' >> ~/.bashrc")
-        if not ghhost.is_dotcom(gh_host):
-            # Point gh, git, and the MCP servers in the container at the same host.
-            # gh honors GH_TOKEN on github.com only; elsewhere it reads
-            # GH_ENTERPRISE_TOKEN, so the token is exported under both names.
-            for name in ("GH_HOST", ghhost.HOST_ENV):
-                workspace.execute_command(f"echo 'export {name}={gh_host}' >> ~/.bashrc")
-            for name in ("GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN"):
-                workspace.execute_command(f"echo 'export {name}={gh_token}' >> ~/.bashrc")
-        if auth.advisor_identity:
-            workspace.execute_command(
-                f"echo 'export {GH_TOKEN_FILE_ENV}={auth.token_file}' >> ~/.bashrc"
-            )
-        if app_auth:
-            _install_gh_token_wrapper(workspace, gh_host)
-        # The team Identity this instance embodies, so its GitHub comments can be
-        # signed with it (read by post_issue_PR_comment). Absent for generic
-        # cosolvers, swe-agents, and the coadvisor. Sourced by `bash -lc` like GH_TOKEN.
-        if identity:
-            # Quote both levels: the exported VALUE (so a space/metachar can't break
-            # the export when ~/.bashrc is sourced) and the whole `echo` argument (so
-            # `identity` can't break out of the command). `identity` comes from the
-            # LLM-chosen delegation payload, so treat it as untrusted.
-            export_line = f"export SCIENCEHANDS_IDENTITY={shlex.quote(identity)}"
-            workspace.execute_command(f"echo {shlex.quote(export_line)} >> ~/.bashrc")
-        # Always export the agent role so post_issue_PR_comment can sign comments
-        # for roles that don't carry a per-cosolver identity (coadvisor, simulated_research_advisor).
-        role_export = f"export SCIENCEHANDS_AGENT_ROLE={shlex.quote(agent_name)}"
-        workspace.execute_command(f"echo {shlex.quote(role_export)} >> ~/.bashrc")
-        # In static heartbeat mode the coadvisor must not pace the heartbeat, so
-        # ablate `schedule_next_heartbeat` in its MCP server. We reuse the standard
-        # ablation knob (SCIENCEHANDS_ABLATE_TOOLS → parse_ablate), merging with any
-        # existing value. Sourced by the MCP server's `bash -lc`, same as GH_TOKEN.
-        if (
-            str(agent_config.get("heartbeat_mode", "dynamic")).strip().lower()
-            == "static"
-        ):
-            workspace.execute_command(
-                "echo 'export SCIENCEHANDS_ABLATE_TOOLS="
-                '"schedule_next_heartbeat${SCIENCEHANDS_ABLATE_TOOLS:+,$SCIENCEHANDS_ABLATE_TOOLS}"'
-                "' >> ~/.bashrc"
-            )
-        # workspace.execute_command(f"echo 'export PROJECT_ROOT={CONTAINER_PROJECT_ROOT}' >> ~/.bashrc")
-
-        # Clone repo into /workspace/project/<repo_name> — the agent's working directory
-        workspace.execute_command(
-            f"git clone {auth_url} /workspace/project/{repo_name} 2>&1"
+        _configure_container_git_and_auth(
+            workspace,
+            auth=auth,
+            owner=owner,
+            repo_name=repo_name,
+            gh_host=gh_host,
+            agent_name=agent_name,
+            identity=identity,
+            heartbeat_mode=str(agent_config.get("heartbeat_mode", "dynamic")),
         )
         print(
             f"[runner] container /workspace/project/{repo_name} contents: {workspace.execute_command(f'ls /workspace/project/{repo_name}/ 2>&1')}"

@@ -37,7 +37,3 @@ def test_github_tokens_are_redacted_whole(token: str) -> None:
     for part in token.removeprefix("ghs_").removeprefix("ghp_").split("."):
         assert part not in out
     assert out == "export GH_TOKEN=[REDACTED_GH_TOKEN]\nremote: https://github.com/o/r"
-
-
-def test_stateless_token_is_long() -> None:
-    assert len(_stateless_installation_token()) > 300

@@ -510,6 +510,27 @@ def test_threshold_jump_is_one_notification(tmp_path, patched_sdk, monkeypatch):
     assert status._COMPRESSION_PROGRESS[conversation].reported_threshold == 0.95
 
 
+def test_read_deadline_retries_transient_file_not_found(tmp_path, monkeypatch):
+    budget = tmp_path / "run.json"
+    conversation = _conversation(tmp_path)
+    monkeypatch.setenv(status.BUDGET_PATH_ENV, str(budget))
+    slept: list[float] = []
+
+    def fake_sleep(delay: float) -> None:
+        slept.append(delay)
+        if len(slept) == 2:
+            budget.write_text(json.dumps({
+                "conversation_id": str(conversation.id),
+                "deadline_unix": status.time.time() + 30.0,
+            }))
+
+    monkeypatch.setattr(status.time, "sleep", fake_sleep)
+    deadline = status._read_deadline(conversation)
+
+    assert deadline is not None
+    assert slept == list(status._BUDGET_READ_RETRY_DELAYS[:2])
+
+
 def test_tokens_and_events_share_thresholds(tmp_path, patched_sdk, monkeypatch):
     conversation = _conversation(tmp_path)
     assert status._status_due(conversation)

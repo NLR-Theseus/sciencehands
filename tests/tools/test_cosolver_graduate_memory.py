@@ -21,20 +21,20 @@ def test_graduate_memory_avoids_reserved_openhands_arguments() -> None:
     assert set(schema["properties"]).isdisjoint({"summary", "security_risk"})
 
 
-def test_graduate_memory_forwards_summary_to_handler(monkeypatch) -> None:
-    calls = []
+def test_graduate_memory_writes_identity_memory_file(monkeypatch, tmp_path) -> None:
+    from sciencehands.tools import research_tools
 
-    async def fake_call(name, **kwargs):
-        calls.append((name, kwargs))
-        return {"success": True}
-
-    monkeypatch.setattr(mcp_server, "call", fake_call)
+    monkeypatch.setenv("SCIENCEHANDS_IDENTITY", "CrystalAgent")
+    monkeypatch.setenv("PROJECT_ROOT", str(tmp_path))
+    monkeypatch.setattr(research_tools.config, "get", lambda key, default=None: default)
 
     result = asyncio.run(
         mcp_server.graduate_memory(memory_summary="Reusable crystallography notes")
     )
 
-    assert result == {"success": True}
-    assert calls == [
-        ("graduate_memory", {"summary": "Reusable crystallography notes"})
-    ]
+    assert result["success"] is True
+    memory_path = tmp_path / ".sciencehands" / "CrystalAgent" / "memory.md"
+    assert memory_path.is_file()
+    content = memory_path.read_text(encoding="utf-8")
+    assert "CrystalAgent" in content
+    assert "Reusable crystallography notes" in content

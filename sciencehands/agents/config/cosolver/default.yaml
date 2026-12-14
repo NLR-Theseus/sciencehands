@@ -8,8 +8,8 @@ max_cosolvers: 1
 
 shared: &shared
   # Optional LiteLLM aliases. Identity classes may override either field.
-  model: litellm_proxy/gpt-5-mini
-  condenser_model: litellm_proxy/gpt-5-mini
+  #model: litellm_proxy/gpt-5-mini
+  #condenser_model: litellm_proxy/gpt-5-mini
   condenser_prompt: cosolver_summarizing_prompt.aa.j2
   # Completion-token caps. `max_output_tokens` applies to the AGENT and is
   # inherited by the condenser; `condenser_max_output_tokens` applies to the

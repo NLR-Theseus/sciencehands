@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
@@ -76,39 +75,56 @@ class _ConversationWithStaleCachedState:
         return self._stale_stats
 
 
-def test_probe_llm_api_uses_bedrock_safe_output_limit_and_no_thinking():
-    llm = Mock()
-    llm.base_url = "http://127.0.0.1:4000"
-    probe_llm = Mock()
-    llm.model_copy.return_value = probe_llm
+def test_probe_llm_api_uses_bedrock_safe_output_limit_and_no_thinking(monkeypatch):
+    from openhands.sdk import LLM
+
+    llm = LLM(
+        model="anthropic/claude-sonnet-4-5-20250929",
+        api_key="test-key",
+        base_url="http://127.0.0.1:4000",
+        stream=True,
+        extended_thinking_budget=2048,
+        reasoning_effort="high",
+    )
+    captured: dict = {}
+
+    def fake_completion(self, messages, **_kwargs):
+        captured["probe_llm"] = self
+        captured["messages"] = messages
+
+    monkeypatch.setattr(LLM, "completion", fake_completion)
 
     _probe_llm_api(llm, lambda *_: None)
 
+    probe_llm = captured["probe_llm"]
     # Thinking must stay off: with a budget set, the SDK derives
     # budget_tokens = max_output_tokens - 1 = 1023, which Anthropic rejects.
-    llm.model_copy.assert_called_once_with(
-        update={
-            "timeout": 10,
-            "num_retries": 1,
-            "max_output_tokens": 1024,
-            "stream": False,
-            "extended_thinking_budget": None,
-            "reasoning_effort": None,
-            "base_url": "http://127.0.0.1:4000",
-        }
-    )
-    messages = probe_llm.completion.call_args.args[0]
+    assert probe_llm.timeout == 10
+    assert probe_llm.num_retries == 1
+    assert probe_llm.max_output_tokens == 1024
+    assert probe_llm.stream is False
+    assert probe_llm.extended_thinking_budget is None
+    assert probe_llm.reasoning_effort is None
+    assert probe_llm.base_url == "http://127.0.0.1:4000"
+    messages = captured["messages"]
     assert len(messages) == 1
     assert messages[0].role == "user"
     assert messages[0].content[0].text == "Reply with only OK."
 
 
-def test_probe_llm_api_marks_status_and_raises_on_connection_failure():
-    llm = Mock()
-    llm.base_url = "http://127.0.0.1:4000"
-    probe_llm = Mock()
-    probe_llm.completion.side_effect = ConnectionError("connection refused")
-    llm.model_copy.return_value = probe_llm
+def test_probe_llm_api_marks_status_and_raises_on_connection_failure(monkeypatch):
+    from openhands.sdk import LLM
+
+    llm = LLM(
+        model="anthropic/claude-sonnet-4-5-20250929",
+        api_key="test-key",
+        base_url="http://127.0.0.1:4000",
+    )
+
+    def fail_completion(self, messages, **_kwargs):
+        raise ConnectionError("connection refused")
+
+    monkeypatch.setattr(LLM, "completion", fail_completion)
     statuses = []
 
     with pytest.raises(RuntimeError, match="unable to reach the LLM API"):

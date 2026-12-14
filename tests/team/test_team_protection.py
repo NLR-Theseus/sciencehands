@@ -1,8 +1,7 @@
-#!/usr/bin/env python3
 """Unit tests for the team-render ruleset-bypass automation.
 
-Usage:
-    python tests/test_team_protection.py
+Run:
+    pytest tests/team/test_team_protection.py
 """
 
 from __future__ import annotations
@@ -58,16 +57,12 @@ def _ruleset(rid, *, bypass=None, source_type="Repository", requires_pr=True):
 
 
 @pytest.fixture
-def run():
+def run(monkeypatch):
     def _run(rulesets, *, put_status=200):
         fake = FakeRequests({r["id"]: r for r in rulesets}, put_status=put_status)
         logs: list[str] = []
-        orig = tp.requests
-        tp.requests = fake
-        try:
-            result = tp.ensure_team_render_bypass("o/r", "tok", APP_ID, log=logs.append)
-        finally:
-            tp.requests = orig
+        monkeypatch.setattr(tp, "requests", fake)
+        result = tp.ensure_team_render_bypass("o/r", "tok", APP_ID, log=logs.append)
         return result, fake, "\n".join(logs)
 
     return _run
@@ -122,11 +117,3 @@ def test_hidden_bypass_list_is_left_alone(run):
     assert "cannot see the bypass list" in logs
     assert "gh api repos/o/r/rulesets/1 --jq .bypass_actors" in logs
     assert "SCIENCEHANDS_TEAM_RENDER_PROVISION_TOKEN" not in logs
-
-
-def main() -> int:
-    return pytest.main([__file__, "-v"])
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

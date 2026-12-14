@@ -116,8 +116,6 @@ def _seed_github(repo: str) -> dict:
 
 def _reset_env(fault_dir: Path | None = None, extra_env: dict[str, str] | None = None) -> dict:
     env = os.environ.copy()
-    env.pop("SCIENCEHANDS_GH_APP_CLIENT_ID", None)
-    env.pop("SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH", None)
     if fault_dir is not None:
         env["PYTHONPATH"] = os.pathsep.join(
             [str(fault_dir), env.get("PYTHONPATH", "")]

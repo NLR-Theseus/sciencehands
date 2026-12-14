@@ -21,18 +21,17 @@ This test exercises the full dispatch path (same as test_base_runner_startup.py)
   6. Shuts down the tmux session gracefully.
   7. Removes the CFD team overlay via another unpack_sciencehands.py --restore.
 
-Usage:
+Run:
     export GH_TOKEN=ghp_...
     export LLM_API_KEY=sk-...
+    export REPO=NLR-Theseus/discoverybench_assistant_polling_testing  # optional
+    export SCIENCEHANDS_E2E_TIMEOUT=180  # optional
 
-    python tests/app/test_coadvisor_lists_cfd_roles_e2e.py \\
-        --repo NLR-Theseus/discoverybench_assistant_polling_testing \\
-        [--timeout 180]
+    pytest tests/app/test_coadvisor_lists_cfd_roles_e2e.py --run-integration -s
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import shutil
@@ -152,6 +151,8 @@ def _wait_for_status(
                     elapsed = int(time.time() - start)
                     print(f"  [{elapsed}s] status: {current} — {data.get('detail', '')}")
                     last_status = current
+                if current == "crashed":
+                    return data
                 if current in target_statuses:
                     return data
             except (json.JSONDecodeError, OSError):
@@ -183,28 +184,18 @@ def _wait_for_log_marker(
 # ---------------------------------------------------------------------------
 
 
-def run_test(repo: str, timeout_s: int) -> bool:
-    """Run the E2E test. Returns True if passed, False if failed."""
+def run_test(repo: str, timeout_s: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Run the E2E test."""
     for var in ("GH_TOKEN", "LLM_API_KEY"):
-        if not os.environ.get(var):
-            print(f"FAIL: {var} not set")
-            return False
+        assert os.environ.get(var), f"{var} not set"
 
     runner_script = str(PROJECT_ROOT / "sciencehands" / "app" / "base_runner.py")
-    if not Path(runner_script).exists():
-        print(f"FAIL: runner script not found at {runner_script}")
-        return False
-    if not INSTALLER_SCRIPT.exists():
-        print(f"FAIL: unpack_sciencehands.py not found at {INSTALLER_SCRIPT}")
-        return False
+    assert Path(runner_script).exists(), f"runner script not found at {runner_script}"
+    assert INSTALLER_SCRIPT.exists(), f"unpack_sciencehands.py not found at {INSTALLER_SCRIPT}"
 
     # --- 1. Clean up any existing team overlay ---
     print("[test] restoring sciencehands tree to its pre-overlay state...")
-    try:
-        _restore_overlay(allow_missing=True)
-    except AssertionError as e:
-        print(f"FAIL: {e}")
-        return False
+    _restore_overlay(allow_missing=True)
     print("  restore ✅")
 
     session_id = f"{TEST_SESSION_PREFIX}{int(time.time())}"
@@ -251,62 +242,51 @@ def run_test(repo: str, timeout_s: int) -> bool:
 
     tmux_name = session.tmux_session_name
     passed = False
-    prior_team_env = os.environ.get("SCIENCEHANDS_TEAM")
-    os.environ["SCIENCEHANDS_TEAM"] = CFD_VARIATION_ID
+    monkeypatch.setenv("SCIENCEHANDS_TEAM", CFD_VARIATION_ID)
 
     try:
         app._maybe_auto_install_team(repo_root=PROJECT_ROOT)
         # --- 3. Launch the runner via tmux (same as production) ---
         print("[test] starting tmux session via SessionManager...")
         registry.register(session)
-        try:
-            session_mgr.start_session(session, runner_cmd)
-        except Exception as e:
-            print(f"FAIL: start_session raised: {e}")
-            return False
+        session_mgr.start_session(session, runner_cmd)
 
         print(f"  tmux session: {tmux_name}")
         print(f"  debug: tmux attach -t {tmux_name}")
 
         time.sleep(2)
         if not tmux_session_exists(tmux_name):
-            print("FAIL: tmux session did not start")
             launcher = Path(ws_dir) / "launch.sh"
-            if launcher.exists():
-                print(f"  launch.sh contents:\n{launcher.read_text()}")
-            return False
+            detail = f"\nlaunch.sh:\n{launcher.read_text()}" if launcher.exists() else ""
+            pytest.fail(f"tmux session did not start{detail}")
         print("  tmux session alive ✅")
 
         # --- 4/5. Wait for the coadvisor to call list_available_roles and finish its turn ---
         print(f"\n[test] waiting for the coadvisor's turn to complete (timeout={timeout_s}s)...")
         status = _wait_for_status(
-            ws_dir, target_statuses=["idle", "running", "waiting"], timeout_s=timeout_s
+            ws_dir, target_statuses=["idle", "waiting"], timeout_s=timeout_s
         )
         if status is None:
-            print(f"FAIL: runner did not reach a valid status within {timeout_s}s")
             status_file = Path(ws_dir) / "status.json"
-            if status_file.exists():
-                print(f"  last status.json: {status_file.read_text()}")
-            return False
+            detail = f" (last status.json: {status_file.read_text()})" if status_file.exists() else ""
+            pytest.fail(f"runner did not complete turn within {timeout_s}s{detail}")
+        assert status.get("status") != "crashed", (
+            f"runner crashed before completing turn: {status.get('detail', '')}"
+        )
         print(f"  runner reached status: {status['status']} ✅")
 
         print(f"\n[test] waiting for '{CFD_MARKER_IDENTITY}' in _agent_steps.log (timeout={timeout_s}s)...")
         log_text = _wait_for_log_marker(ws_dir, CFD_MARKER_IDENTITY, timeout_s=timeout_s)
-        if log_text is None:
-            print("FAIL: _agent_steps.log was never created")
-            return False
-        if "list_available_roles" not in log_text:
-            print("FAIL: list_available_roles tool call not found in _agent_steps.log")
-            print(f"  log tail:\n{log_text[-2000:]}")
-            return False
-        if CFD_MARKER_IDENTITY not in log_text:
-            print(f"FAIL: CFD identity class '{CFD_MARKER_IDENTITY}' not found in tool result")
-            print(f"  log tail:\n{log_text[-2000:]}")
-            return False
+        assert log_text is not None, "_agent_steps.log was never created"
+        assert "list_available_roles" in log_text, (
+            f"list_available_roles tool call not found in _agent_steps.log\nlog tail:\n{log_text[-2000:]}"
+        )
+        assert CFD_MARKER_IDENTITY in log_text, (
+            f"CFD identity class '{CFD_MARKER_IDENTITY}' not found in tool result\nlog tail:\n{log_text[-2000:]}"
+        )
         print(f"  '{CFD_MARKER_IDENTITY}' found in list_available_roles tool result ✅")
 
         passed = True
-        return True
     finally:
         # --- 6. Shut down gracefully (stops the agent-server container, then tmux) ---
         print("\n[test] shutting down...")
@@ -316,11 +296,6 @@ def run_test(repo: str, timeout_s: int) -> bool:
             print(f"  killed tmux session {tmux_name}")
         else:
             print(f"  session stopped (container + tmux): {tmux_name}")
-
-        if prior_team_env is None:
-            os.environ.pop("SCIENCEHANDS_TEAM", None)
-        else:
-            os.environ["SCIENCEHANDS_TEAM"] = prior_team_env
 
         if passed:
             try:
@@ -354,7 +329,7 @@ def run_test(repo: str, timeout_s: int) -> bool:
 @pytest.mark.llm
 @pytest.mark.network
 @pytest.mark.slow
-def test_coadvisor_lists_cfd_roles_e2e() -> None:
+def test_coadvisor_lists_cfd_roles_e2e(monkeypatch: pytest.MonkeyPatch) -> None:
     if not os.environ.get("GH_TOKEN"):
         pytest.skip("GH_TOKEN is required for the CFD roles integration test")
     if not os.environ.get("LLM_API_KEY"):
@@ -362,35 +337,4 @@ def test_coadvisor_lists_cfd_roles_e2e() -> None:
 
     repo = os.getenv("REPO", "NLR-Theseus/discoverybench_assistant_polling_testing")
     timeout = int(os.getenv("SCIENCEHANDS_E2E_TIMEOUT", "180"))
-    assert run_test(repo=repo, timeout_s=timeout)
-
-
-# ---------------------------------------------------------------------------
-# CLI entry point
-# ---------------------------------------------------------------------------
-
-
-def main() -> None:
-    ap = argparse.ArgumentParser(
-        description="E2E Test: Co-Advisor lists CFD team roles via list_available_roles"
-    )
-    ap.add_argument(
-        "--repo",
-        default=os.getenv("REPO", "NLR-Theseus/discoverybench_assistant_polling_testing"),
-    )
-    ap.add_argument("--timeout", type=int, default=180)
-    args = ap.parse_args()
-
-    print("=" * 60)
-    print("E2E Test: Co-Advisor lists CFD team roles")
-    print("=" * 60)
-    print(f"  Repo: {args.repo}")
-    print(f"  Timeout: {args.timeout}s")
-    print()
-
-    passed = run_test(repo=args.repo, timeout_s=args.timeout)
-    sys.exit(0 if passed else 1)
-
-
-if __name__ == "__main__":
-    main()
+    run_test(repo=repo, timeout_s=timeout, monkeypatch=monkeypatch)

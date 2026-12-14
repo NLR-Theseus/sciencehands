@@ -3,6 +3,8 @@ from __future__ import annotations
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 import sciencehands.tools.team_management as team_management
 
 
@@ -95,8 +97,6 @@ def test_single_coadvisor_roster_has_no_coadvisor_count_error() -> None:
     ]
 
     assert team_management._validate_team(roster) == []
-
-import pytest
 
 
 @pytest.mark.parametrize(

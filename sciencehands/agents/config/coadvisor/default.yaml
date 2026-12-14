@@ -60,8 +60,8 @@ shared: &shared
   # has no model_info for.
   #max_output_tokens: 32000
   #condenser_max_output_tokens: 8000
-  model: litellm_proxy/gpt-5.4
-  condenser_model: litellm_proxy/gpt-5-mini
+  #model: litellm_proxy/gpt-5.4
+  #condenser_model: litellm_proxy/gpt-5-mini
   condenser_prompt: team_management_condenser.aa.j2
   system_prompt:
     filename: system_prompt.ab.j2

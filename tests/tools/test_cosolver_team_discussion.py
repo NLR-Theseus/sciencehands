@@ -1,8 +1,11 @@
 import asyncio
+import json
+import subprocess
 
 import pytest
 from fastmcp import FastMCP
 
+from sciencehands.tools import team_management
 from thes_mcp.cosolver import mcp_server
 from thes_mcp.shared.research_tools import SHARED_TOOLS, parse_ablate, register_tools
 
@@ -36,33 +39,61 @@ def test_team_discussion_can_be_ablated(monkeypatch) -> None:
 
 
 @pytest.mark.parametrize(
-    ("kwargs", "reply_to"),
+    ("kwargs", "expected_parent"),
     [
         ({}, None),
         ({"reply_to_comment_id": "DC_parent"}, "DC_parent"),
     ],
 )
-def test_team_discussion_forwards_to_handler(monkeypatch, kwargs, reply_to) -> None:
-    calls = []
-    expected = {"success": True, "blocked": False, "message": "Posted comment"}
+def test_team_discussion_posts_comment_through_real_handler(
+    monkeypatch, tmp_path, kwargs, expected_parent
+) -> None:
+    repo_dir = tmp_path / "project" / "repo"
+    (repo_dir / ".github").mkdir(parents=True)
+    subprocess.run(["git", "init", "--quiet", str(repo_dir)], check=True)
+    subprocess.run(
+        ["git", "-C", str(repo_dir), "remote", "add", "origin", "https://github.com/acme/lab.git"],
+        check=True,
+    )
+    (repo_dir / ".github" / "team-discussion.json").write_text(
+        json.dumps({"id": "D_pinned_1"}), encoding="utf-8"
+    )
 
-    async def fake_call(name, **arguments):
-        calls.append((name, arguments))
-        return expected
+    monkeypatch.setattr(team_management, "_PROJECT_DIR", tmp_path / "project")
+    monkeypatch.setattr(team_management, "load_github_token", lambda: "ghs_test_token")
+    monkeypatch.setenv("SCIENCEHANDS_IDENTITY", "CrystalAgent")
+    monkeypatch.delenv("SCIENCEHANDS_AGENT_ROLE", raising=False)
 
-    monkeypatch.setattr(mcp_server, "call", fake_call)
+    graphql_calls = []
+
+    def fake_graphql(query, variables, token):
+        graphql_calls.append((query, variables, token))
+        return {
+            "addDiscussionComment": {
+                "comment": {
+                    "id": "DC_new",
+                    "url": "https://github.com/acme/lab/discussions/1#discussioncomment-1",
+                }
+            }
+        }
+
+    monkeypatch.setattr(team_management, "_graphql", fake_graphql)
 
     result = asyncio.run(
         mcp_server.post_team_discussion_comment(body="Cross-task findings", **kwargs)
     )
 
-    assert result is expected
-    assert calls == [
-        (
-            "post_team_discussion_comment",
-            {
-                "body": "Cross-task findings",
-                "reply_to_comment_id": reply_to,
-            },
-        )
-    ]
+    assert result["success"] is True
+    assert "discussions/1#discussioncomment-1" in result["message"]
+    assert len(graphql_calls) == 1
+    query, variables, token = graphql_calls[0]
+    assert token == "ghs_test_token"
+    assert variables["id"] == "D_pinned_1"
+    assert "Cross-task findings" in variables["body"]
+    assert "CrystalAgent" in variables["body"]
+    if expected_parent is None:
+        assert "parent" not in variables
+        assert "replyToId" not in query
+    else:
+        assert variables["parent"] == expected_parent
+        assert "replyToId:$parent" in query

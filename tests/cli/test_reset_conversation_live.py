@@ -48,6 +48,7 @@ from tests.live_support import (
     wait_for_prompt,
     wait_for_runner_status,
     wait_until,
+    without_active_team_overlay,
 )
 
 
@@ -112,6 +113,7 @@ def test_live_stop_reset_and_resume(
         (tmp_path / "runs" / sid / "launch.sh").unlink(missing_ok=True)
 
     with ExitStack() as cleanup:
+        cleanup.enter_context(without_active_team_overlay())
         cleanup.callback(restore_tmp_path_ownership, tmp_path)
         cleanup.callback(cleanup_session)
         daemon = LiveDaemon.launch(tmp_path, repo)
@@ -121,7 +123,11 @@ def test_live_stop_reset_and_resume(
         manager.start_session(
             session,
             _build_runner_command(
-                str(RUNNER), session, trigger, is_main_role=role is AgentRole.COADVISOR
+                str(RUNNER),
+                session,
+                trigger,
+                agent_role_config="default.yaml",
+                is_main_role=role is AgentRole.COADVISOR,
             ),
         )
         workspace = Path(session.workspace_dir)
@@ -169,6 +175,10 @@ def test_live_stop_reset_and_resume(
         assert (workspace / "agent_conversations" / old_id).is_dir()
 
         run_cli(repo, "resume", *control_scope)
+        if role is AgentRole.SWE_AGENT:
+            # Issue-scoped resume intentionally leaves stopped ephemeral SWE
+            # sessions stopped until explicitly resumed by --session-id.
+            run_cli(repo, "resume", "--session-id", sid)
         new_id = wait_for_prompt(workspace, 1, "NEW container with a FRESH clone")
         assert new_id != old_id
         assert (workspace / "agent_conversations" / old_id).is_dir()
@@ -239,6 +249,7 @@ def test_live_pause_resume_retains_session_and_hard_resume_keeps_history(
         (tmp_path / "runs" / sid / "launch.sh").unlink(missing_ok=True)
 
     with ExitStack() as cleanup:
+        cleanup.enter_context(without_active_team_overlay())
         cleanup.callback(restore_tmp_path_ownership, tmp_path)
         cleanup.callback(cleanup_session)
         daemon = LiveDaemon.launch(tmp_path, repo)
@@ -248,7 +259,11 @@ def test_live_pause_resume_retains_session_and_hard_resume_keeps_history(
         manager.start_session(
             session,
             _build_runner_command(
-                str(RUNNER), session, trigger, is_main_role=role is AgentRole.COADVISOR
+                str(RUNNER),
+                session,
+                trigger,
+                agent_role_config="default.yaml",
+                is_main_role=role is AgentRole.COADVISOR,
             ),
         )
         workspace = Path(session.workspace_dir)
@@ -1000,6 +1015,7 @@ def test_live_closed_cosolver_issue_is_not_replayed_after_reset_and_resume(
         (tmp_path / "runs" / sid / "launch.sh").unlink(missing_ok=True)
 
     with ExitStack() as cleanup:
+        cleanup.enter_context(without_active_team_overlay())
         cleanup.callback(restore_tmp_path_ownership, tmp_path)
         cleanup.callback(reopen_issue)
         cleanup.callback(cleanup_session)
@@ -1008,7 +1024,13 @@ def test_live_closed_cosolver_issue_is_not_replayed_after_reset_and_resume(
         daemon.wait_started()
         manager.start_session(
             session,
-            _build_runner_command(str(RUNNER), session, trigger, is_main_role=False),
+            _build_runner_command(
+                str(RUNNER),
+                session,
+                trigger,
+                agent_role_config="default.yaml",
+                is_main_role=False,
+            ),
         )
         workspace = Path(session.workspace_dir)
         conversation_id = wait_for_prompt(workspace, 0, marker)

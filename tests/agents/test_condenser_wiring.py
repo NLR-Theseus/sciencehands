@@ -293,7 +293,7 @@ def test_get_condensation_invokes_condenser_llm_and_returns_event():
     assert kept_first_ids.isdisjoint(set(result.forgotten_event_ids))
 
 
-def test_build_default_condenser_then_condense_round_trip():
+def test_build_default_condenser_then_condense_round_trip(monkeypatch):
     """Smoke test of the production builder: ``_build_default_condenser``
     + a forced-low max_size override + a synthetic view should produce a
     real Condensation. Proves the override knob actually trips the path
@@ -303,11 +303,8 @@ def test_build_default_condenser_then_condense_round_trip():
 
     # SDK validator requires max_size // 2 > keep_first (=2 here), so the
     # smallest legal override with the default keep_first is 8.
-    os.environ["SCIENCEHANDS_CONDENSER_MAX_SIZE_OVERRIDE"] = "8"
-    try:
-        cond = _build_default_condenser(agent_llm)
-    finally:
-        os.environ.pop("SCIENCEHANDS_CONDENSER_MAX_SIZE_OVERRIDE", None)
+    monkeypatch.setenv("SCIENCEHANDS_CONDENSER_MAX_SIZE_OVERRIDE", "8")
+    cond = _build_default_condenser(agent_llm)
 
     calls: list = []
     _patch_completion(cond.llm, calls)
@@ -432,7 +429,3 @@ def test_token_pressure_falls_back_to_hard_context_reset_when_normal_fails():
     assert sys_event.id not in set(result.forgotten_event_ids)
     assert set(result.forgotten_event_ids) == {e1.id}
     assert result.summary_offset == 1
-
-
-if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__, "-v"]))

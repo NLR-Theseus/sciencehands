@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """Unit tests for the team-management heartbeat and the swe-agent role.
 
 Pure host-level logic — no Docker, network, or LLM. Covers:
@@ -10,15 +9,16 @@ Pure host-level logic — no Docker, network, or LLM. Covers:
   - load_max_swe_agents default/parse/validation
   - handler + role-config wiring for the swe-agent
 
-Usage:
-    python tests/test_heartbeat_and_swe_agent.py
+Run:
+    pytest tests/agents/test_heartbeat_and_swe_agent.py
 """
 
 from __future__ import annotations
 
 import json
-import tempfile
+import os
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -34,8 +34,6 @@ from sciencehands.app.role_config import (
 )
 from sciencehands.app.session_manager import SessionManager, SessionRegistry
 
-def check(cond: bool, msg: str) -> None:
-    assert cond, msg
 
 class FakeGH:
     def get(self, path, params=None):
@@ -59,9 +57,8 @@ class BoomGH:
         raise RuntimeError("boom")
 
 
-def _mgr(max_swe_agents: int = 4) -> SessionManager:
-    tmp = tempfile.mkdtemp(prefix="sh-hb-test-")
-    reg = SessionRegistry(path=Path(tmp) / "sessions.json")
+def _mgr(tmp_path: Path, max_swe_agents: int = 4) -> SessionManager:
+    reg = SessionRegistry(path=tmp_path / "sessions.json")
     return SessionManager(
         agent_role="coadvisor",
         registry=reg,
@@ -71,23 +68,20 @@ def _mgr(max_swe_agents: int = 4) -> SessionManager:
 
 
 def test_snap_and_validation():
-    print("[snap + validation]")
     hb = HeartbeatConfig(30, 0.5, 6.0, 0.5)
-    check(hb.snap_hours(0.3) == 0.5, "below min clamps to min")
-    check(hb.snap_hours(0.7) == 0.5, "0.7 rounds to 0.5")
-    check(hb.snap_hours(1.2) == 1.0, "1.2 rounds to 1.0")
-    check(hb.snap_hours(5.9) == 6.0, "5.9 rounds to 6.0")
-    check(hb.snap_hours(99) == 6.0, "above max clamps to max")
-    check(hb.snap_hours("bad") == 6.0, "non-numeric falls back to max")
+    assert hb.snap_hours(0.3) == 0.5
+    assert hb.snap_hours(0.7) == 0.5
+    assert hb.snap_hours(1.2) == 1.0
+    assert hb.snap_hours(5.9) == 6.0
+    assert hb.snap_hours(99) == 6.0
+    assert hb.snap_hours("bad") == 6.0
 
     # Validate invariants, not specific values (operators tweak these in-config).
     cfg, p = load_role_config("coadvisor", "default.yaml")
     loaded = load_heartbeat_config(cfg, p)
-    check(loaded.first_minutes >= 0, "coadvisor heartbeat config loads")
-    check(
-        0 < loaded.min_hours <= loaded.max_hours, "coadvisor grid invariant 0<min<=max"
-    )
-    check(loaded.mode in ("dynamic", "static"), "coadvisor heartbeat_mode is valid")
+    assert loaded.first_minutes >= 0
+    assert 0 < loaded.min_hours <= loaded.max_hours
+    assert loaded.mode in ("dynamic", "static")
 
     with pytest.raises(SystemExit):
         load_heartbeat_config({"heartbeat_interval_min_hours": 0}, p)
@@ -99,40 +93,33 @@ def test_snap_and_validation():
         load_heartbeat_config({"time_to_first_heartbeat_minutes": "x"}, p)
 
 
-def test_maybe_build_heartbeat_trigger():
-    print("[maybe_build_heartbeat_trigger]")
+def test_maybe_build_heartbeat_trigger(tmp_path):
     cfg = HeartbeatConfig(30, 0.5, 6.0, 0.5)
-    mgr = _mgr()
+    mgr = _mgr(tmp_path)
 
     # First call with empty state: primes next_at, returns None.
     state: dict = {}
     t = heartbeat.maybe_build_heartbeat_trigger(state, mgr, "o/r", cfg, gh=FakeGH())
-    check(t is None, "empty state primes and returns None")
-    check(state["heartbeat"]["next_at"] > time.time(), "primed next_at in the future")
+    assert t is None
+    assert state["heartbeat"]["next_at"] > time.time()
 
     # Not due yet.
     t = heartbeat.maybe_build_heartbeat_trigger(state, mgr, "o/r", cfg, gh=FakeGH())
-    check(t is None, "not due → None")
+    assert t is None
 
     # Force due.
     state["heartbeat"]["next_at"] = time.time() - 1
     state["heartbeat"]["window_start_at"] = time.time() - 3600
     t = heartbeat.maybe_build_heartbeat_trigger(state, mgr, "o/r", cfg, gh=FakeGH())
-    check(t is not None and t.kind == "team_heartbeat", "due → team_heartbeat trigger")
-    check("Repo activity since the last heartbeat" in (t.body or ""), "body has digest")
-    check(
-        "#42" in (t.body or "") and "abc1234" in (t.body or ""),
-        "digest has issue + commit",
-    )
-    check(state["heartbeat"]["next_at"] > time.time(), "rescheduled to max fallback")
-    check(
-        abs(state["heartbeat"]["window_start_at"] - time.time()) < 5,
-        "window reset to now",
-    )
+    assert t is not None and t.kind == "team_heartbeat"
+    assert "Repo activity since the last heartbeat" in (t.body or "")
+    assert "#42" in (t.body or "") and "abc1234" in (t.body or "")
+    assert state["heartbeat"]["next_at"] > time.time()
+    assert abs(state["heartbeat"]["window_start_at"] - time.time()) < 5
 
 
 def test_heartbeat_body_lists_stopped_and_crashed_identity_cosolvers(tmp_path):
-    mgr = _mgr()
+    mgr = _mgr(tmp_path)
 
     def add_cosolver(session_id, issue, status, identity="ResearchAgent", phase=None):
         ws = tmp_path / session_id
@@ -179,13 +166,13 @@ def test_heartbeat_body_lists_stopped_and_crashed_identity_cosolvers(tmp_path):
     assert "revise completed work" in normalized_body
 
 
-def test_heartbeat_body_template_is_configurable():
+def test_heartbeat_body_template_is_configurable(tmp_path):
     role_config, source_path = load_role_config("coadvisor", "default.yaml")
     assert role_config["heartbeat_body_template"] == "team_management_heartbeat.aa.j2"
     cfg = load_heartbeat_config(role_config, source_path)
     assert cfg.body_template == "team_management_heartbeat.aa.j2"
     body = heartbeat._build_heartbeat_body(
-        _mgr(), "o/r", "No tracked repo activity.", cfg
+        _mgr(tmp_path), "o/r", "No tracked repo activity.", cfg
     )
     assert body.startswith("TEAM-MANAGEMENT HEARTBEAT")
 
@@ -196,37 +183,30 @@ def test_heartbeat_body_template_is_configurable():
 
 
 def test_digest_resilience():
-    print("[digest resilience]")
     d = heartbeat.build_activity_digest(BoomGH(), "o/r", "2026-01-01T00:00:00+00:00")
-    check("could not list" in d, "digest survives API errors (no raise)")
+    assert "could not list" in d
     d2 = heartbeat.build_activity_digest(
         FakeGH(), "bad-slug", "2026-01-01T00:00:00+00:00"
     )
-    check("unavailable" in d2, "bad slug handled")
+    assert "unavailable" in d2
 
 
-def test_schedule_action():
-    print("[schedule_next_heartbeat action]")
+def test_schedule_action(tmp_path):
     cfg = HeartbeatConfig(30, 0.5, 6.0, 0.5)
     state = {"heartbeat": {"next_at": time.time() + 99999}}
     action = AgentAction(action="schedule_next_heartbeat", payload={"hours": 1.3})
     execute_actions(
-        [action], _mgr(), "runner.py", dry_run=True, state=state, heartbeat_cfg=cfg
+        [action], _mgr(tmp_path), "runner.py", dry_run=True, state=state, heartbeat_cfg=cfg
     )
     expected = time.time() + 1.5 * 3600
-    check(
-        abs(state["heartbeat"]["next_at"] - expected) < 10,
-        "1.3h snapped to 1.5h and scheduled",
-    )
+    assert abs(state["heartbeat"]["next_at"] - expected) < 10
 
     # Missing context must not raise.
-    execute_actions([action], _mgr(), "runner.py", dry_run=True)
-    check(True, "schedule action with no heartbeat context is a no-op (no raise)")
+    execute_actions([action], _mgr(tmp_path), "runner.py", dry_run=True)
 
 
-def test_route_to_swe_agent_and_cap():
-    print("[route_to_swe_agent + cap]")
-    mgr = _mgr(max_swe_agents=2)
+def test_route_to_swe_agent_and_cap(tmp_path):
+    mgr = _mgr(tmp_path, max_swe_agents=2)
     t = Trigger(
         kind="swe_agent_task",
         url="",
@@ -238,12 +218,10 @@ def test_route_to_swe_agent_and_cap():
         number=None,
     )
     d = mgr.route_to_swe_agent(t)
-    check(not d.rejected_reason and d.targets, "first swe-agent allowed")
+    assert not d.rejected_reason and d.targets
     sess = d.targets[0].session
-    check(sess.role == AgentRole.SWE_AGENT, "session role is swe-agent")
-    check(
-        sess.session_id.startswith("sh_swe_o__r__"), "ephemeral swe session id scheme"
-    )
+    assert sess.role == AgentRole.SWE_AGENT
+    assert sess.session_id.startswith("sh_swe_o__r__")
 
     # Fill the cap with registered swe-agents and expect rejection.
     for i in range(2):
@@ -256,23 +234,19 @@ def test_route_to_swe_agent_and_cap():
             )
         )
     d2 = mgr.route_to_swe_agent(t)
-    check(bool(d2.rejected_reason), "cap reached → rejected")
+    assert d2.rejected_reason
 
 
 def test_max_swe_agents_loader():
-    print("[load_max_swe_agents]")
     _, p = load_role_config("coadvisor", "default.yaml")
-    check(load_max_swe_agents({"max_swe_agents": 0}, p) == 0, "0 allowed (disable)")
+    assert load_max_swe_agents({"max_swe_agents": 0}, p) == 0
     with pytest.raises(SystemExit):
         load_max_swe_agents({"max_swe_agents": "x"}, p)
     with pytest.raises(SystemExit):
         load_max_swe_agents({"max_swe_agents": -1}, p)
 
 
-def test_static_mode():
-    print("[static heartbeat mode]")
-    from pathlib import Path
-
+def test_static_mode(tmp_path):
     p = Path("x")
     cfg = load_heartbeat_config(
         {
@@ -282,26 +256,23 @@ def test_static_mode():
         },
         p,
     )
-    check(cfg.is_static, "mode parsed as static")
-    check(cfg.fallback_interval_hours() == 3.0, "fallback interval = static interval")
+    assert cfg.is_static
+    assert cfg.fallback_interval_hours() == 3.0
 
     # A static beat reschedules at the fixed interval (~3h), not max_hours.
-    mgr = _mgr()
+    mgr = _mgr(tmp_path)
     state = {
         "heartbeat": {"next_at": time.time() - 1, "window_start_at": time.time() - 60}
     }
     t = heartbeat.maybe_build_heartbeat_trigger(state, mgr, "o/r", cfg, gh=FakeGH())
-    check(t is not None, "static beat fires")
-    check(
-        abs(state["heartbeat"]["next_at"] - (time.time() + 3.0 * 3600)) < 10,
-        "rescheduled at the static interval",
-    )
+    assert t is not None
+    assert abs(state["heartbeat"]["next_at"] - (time.time() + 3.0 * 3600)) < 10
 
     # apply_next_heartbeat is a no-op in static mode (cadence is daemon-controlled).
     before = state["heartbeat"]["next_at"]
     ret = heartbeat.apply_next_heartbeat(state, cfg, 0.5)
-    check(ret is None, "apply_next_heartbeat returns None in static mode")
-    check(state["heartbeat"]["next_at"] == before, "next_at unchanged in static mode")
+    assert ret is None
+    assert state["heartbeat"]["next_at"] == before
 
     with pytest.raises(SystemExit):
         load_heartbeat_config({"heartbeat_mode": "weird"}, p)
@@ -310,127 +281,91 @@ def test_static_mode():
 
 
 def test_wiring():
-    print("[wiring]")
     from sciencehands import handlers
 
     handlers._load_handlers()
-    check(
-        "delegate_to_swe_agent" in handlers.HANDLERS,
-        "delegate_to_swe_agent handler registered",
-    )
-    check(
-        "schedule_next_heartbeat" in handlers.HANDLERS,
-        "schedule_next_heartbeat handler registered",
-    )
+    assert "delegate_to_swe_agent" in handlers.HANDLERS
+    assert "schedule_next_heartbeat" in handlers.HANDLERS
     swe_cfg, _ = load_role_config("swe-agent", "default.yaml")
-    check(swe_cfg.get("role") == "swe-agent", "swe-agent role config loads")
-    check(
-        "default" in swe_cfg and "default_no_docker" in swe_cfg,
-        "swe-agent has both profiles",
-    )
+    assert swe_cfg.get("role") == "swe-agent"
+    assert "default" in swe_cfg and "default_no_docker" in swe_cfg
 
 
-def _fake_tmux(monkeypatched: dict):
-    """Patch session_manager tmux side-effects so the outbox action layer can be
-    driven without a real tmux server. Returns a restore() callable."""
-    saved = {
-        "exists": sm.tmux_session_exists,
-        "send": sm.tmux_send_keys,
-        "kill": sm.tmux_kill_session,
-        "docker": sm.docker_stop_container,
-        "runner": sm.session_runner_alive,
-        "containers": sm.session_container_ids,
-    }
-    sm.tmux_session_exists = lambda name: True
-    sm.tmux_send_keys = lambda name, keys: None
-    sm.tmux_kill_session = lambda name: monkeypatched.__setitem__("killed", name)
-    sm.docker_stop_container = lambda cid: monkeypatched.__setitem__("docker", cid)
-    sm.session_runner_alive = lambda session: False
+def _patch_fake_tmux(monkeypatch: pytest.MonkeyPatch) -> dict:
+    """Stub session_manager tmux/docker side-effects without a real tmux server."""
+    seen: dict = {}
+    monkeypatch.setattr(sm, "tmux_session_exists", lambda name: True)
+    monkeypatch.setattr(sm, "tmux_send_keys", lambda name, keys: None)
+    monkeypatch.setattr(sm, "tmux_kill_session", lambda name: seen.__setitem__("killed", name))
+    monkeypatch.setattr(sm, "docker_stop_container", lambda cid: seen.__setitem__("docker", cid))
+    monkeypatch.setattr(sm, "session_runner_alive", lambda session: False)
+
     def containers(session):
         recorded = Path(session.workspace_dir) / "container.id"
         if recorded.exists():
             cid = recorded.read_text().strip()
-            if monkeypatched.get("docker") != cid:
+            if seen.get("docker") != cid:
                 return [cid]
         return []
-    sm.session_container_ids = containers
 
-    def restore():
-        sm.tmux_session_exists = saved["exists"]
-        sm.tmux_send_keys = saved["send"]
-        sm.tmux_kill_session = saved["kill"]
-        sm.docker_stop_container = saved["docker"]
-        sm.session_runner_alive = saved["runner"]
-        sm.session_container_ids = saved["containers"]
-
-    return restore
+    monkeypatch.setattr(sm, "session_container_ids", containers)
+    return seen
 
 
-def test_close_session_action():
-    print("[close_session action]")
-    mgr = _mgr()
-    ws = tempfile.mkdtemp(prefix="sh-close-")
+def test_close_session_action(tmp_path, monkeypatch):
+    mgr = _mgr(tmp_path)
+    ws = tmp_path / "close1"
+    ws.mkdir()
     # The runner records the detached container id here; stop_session must reap it.
-    (Path(ws) / "container.id").write_text("deadbeefc0ntainer\n")
+    (ws / "container.id").write_text("deadbeefc0ntainer\n")
     sess = AgentSession(
         session_id="sh_cosolver_o__r__issue7",
         role=AgentRole.COSOLVER,
         repo="o/r",
         status=SessionStatus.RUNNING,
         tmux_session_name="sh_cosolver_o__r__issue7",
-        workspace_dir=ws,
+        workspace_dir=str(ws),
         issue_number=7,
     )
     mgr.registry.register(sess)
 
-    seen: dict = {}
-    restore = _fake_tmux(seen)
-    try:
-        execute_actions(
-            [AgentAction(action="close_session", session_id=sess.session_id)],
-            mgr,
-            "runner.py",
-            dry_run=False,
-        )
-    finally:
-        restore()
-
-    check(seen.get("docker") == "deadbeefc0ntainer", "close_session stops recorded container")
-    check(seen.get("killed") == sess.tmux_session_name, "close_session kills tmux")
-    check(
-        mgr.registry.get_by_id(sess.session_id).status == SessionStatus.STOPPED,
-        "session marked STOPPED",
+    seen = _patch_fake_tmux(monkeypatch)
+    execute_actions(
+        [AgentAction(action="close_session", session_id=sess.session_id)],
+        mgr,
+        "runner.py",
+        dry_run=False,
     )
 
+    assert seen.get("docker") == "deadbeefc0ntainer"
+    assert seen.get("killed") == sess.tmux_session_name
+    assert mgr.registry.get_by_id(sess.session_id).status == SessionStatus.STOPPED
+
     # No container.id recorded → still stops cleanly (no docker call, no raise).
-    ws2 = tempfile.mkdtemp(prefix="sh-close2-")
+    ws2 = tmp_path / "close2"
+    ws2.mkdir()
     s2 = AgentSession(
         session_id="s2",
         role=AgentRole.COSOLVER,
         repo="o/r",
         status=SessionStatus.RUNNING,
         tmux_session_name="s2",
-        workspace_dir=ws2,
+        workspace_dir=str(ws2),
     )
     mgr.registry.register(s2)
-    seen2: dict = {}
-    restore = _fake_tmux(seen2)
-    try:
-        execute_actions(
-            [AgentAction(action="close_session", session_id="s2")],
-            mgr,
-            "runner.py",
-            dry_run=False,
-        )
-    finally:
-        restore()
-    check("docker" not in seen2, "no container.id → no docker stop attempted")
-    check(mgr.registry.get_by_id("s2").status == SessionStatus.STOPPED, "still STOPPED")
+    seen2 = _patch_fake_tmux(monkeypatch)
+    execute_actions(
+        [AgentAction(action="close_session", session_id="s2")],
+        mgr,
+        "runner.py",
+        dry_run=False,
+    )
+    assert "docker" not in seen2
+    assert mgr.registry.get_by_id("s2").status == SessionStatus.STOPPED
 
 
-def test_update_status_action():
-    print("[update_status action]")
-    mgr = _mgr()
+def test_update_status_action(tmp_path):
+    mgr = _mgr(tmp_path)
     sess = AgentSession(
         session_id="s1", role=AgentRole.COSOLVER, repo="o/r", status=SessionStatus.RUNNING
     )
@@ -442,7 +377,7 @@ def test_update_status_action():
         "runner.py",
         dry_run=False,
     )
-    check(mgr.registry.get_by_id("s1").status == SessionStatus.IDLE, "status → idle")
+    assert mgr.registry.get_by_id("s1").status == SessionStatus.IDLE
 
     # Unknown status is a no-op (logged, not raised) and leaves state unchanged.
     execute_actions(
@@ -451,23 +386,22 @@ def test_update_status_action():
         "runner.py",
         dry_run=False,
     )
-    check(
-        mgr.registry.get_by_id("s1").status == SessionStatus.IDLE,
-        "unknown status leaves state unchanged",
-    )
+    assert mgr.registry.get_by_id("s1").status == SessionStatus.IDLE
 
 
-def test_message_coadvisor_action():
-    print("[message_coadvisor action]")
-    mgr = _mgr()
-    co_ws = tempfile.mkdtemp(prefix="sh-co-")
+def test_message_coadvisor_action(tmp_path, monkeypatch):
+    mgr = _mgr(tmp_path)
+    co_ws = tmp_path / "co"
+    src_ws = tmp_path / "src"
+    co_ws.mkdir()
+    src_ws.mkdir()
     coad = AgentSession(
         session_id="coad",
         role=AgentRole.COADVISOR,
         repo="o/r",
         status=SessionStatus.RUNNING,
         tmux_session_name="coad",
-        workspace_dir=co_ws,
+        workspace_dir=str(co_ws),
     )
     src = AgentSession(
         session_id="cos",
@@ -475,46 +409,45 @@ def test_message_coadvisor_action():
         repo="o/r",
         status=SessionStatus.RUNNING,
         tmux_session_name="cos",
-        workspace_dir=tempfile.mkdtemp(prefix="sh-src-"),
+        workspace_dir=str(src_ws),
     )
     mgr.registry.register(coad)
     mgr.registry.register(src)
 
-    restore = _fake_tmux({})
-    try:
-        execute_actions(
-            [
-                AgentAction(
-                    action="message_coadvisor",
-                    session_id="cos",
-                    payload={"message": "done: summary"},
-                )
-            ],
-            mgr,
-            "runner.py",
-            dry_run=False,
-        )
-    finally:
-        restore()
+    _patch_fake_tmux(monkeypatch)
+    execute_actions(
+        [
+            AgentAction(
+                action="message_coadvisor",
+                session_id="cos",
+                payload={"message": "done: summary"},
+            )
+        ],
+        mgr,
+        "runner.py",
+        dry_run=False,
+    )
 
-    inbox = list((Path(co_ws) / "inbox").glob("trigger_*.json"))
-    check(len(inbox) == 1, "coadvisor received exactly one inbox trigger")
+    inbox = list((co_ws / "inbox").glob("trigger_*.json"))
+    assert len(inbox) == 1
     body = json.loads(inbox[0].read_text())
-    check(body.get("body") == "done: summary", "message body delivered")
-    check(body.get("kind") == "cosolver_notification", "delivered as cosolver_notification")
+    assert body.get("body") == "done: summary"
+    assert body.get("kind") == "cosolver_notification"
 
 
-def test_message_cosolver_action():
-    print("[message_cosolver action]")
-    mgr = _mgr()
-    cos_ws = tempfile.mkdtemp(prefix="sh-coswork-")
+def test_message_cosolver_action(tmp_path, monkeypatch):
+    mgr = _mgr(tmp_path)
+    cos_ws = tmp_path / "coswork"
+    co_ws = tmp_path / "co2"
+    cos_ws.mkdir()
+    co_ws.mkdir()
     coad = AgentSession(
         session_id="coad2",
         role=AgentRole.COADVISOR,
         repo="o/r",
         status=SessionStatus.RUNNING,
         tmux_session_name="coad2",
-        workspace_dir=tempfile.mkdtemp(prefix="sh-co2-"),
+        workspace_dir=str(co_ws),
     )
     cos = AgentSession(
         session_id="cos2",
@@ -522,166 +455,144 @@ def test_message_cosolver_action():
         repo="o/r",
         status=SessionStatus.RUNNING,
         tmux_session_name="cos2",
-        workspace_dir=cos_ws,
+        workspace_dir=str(cos_ws),
         issue_number=42,
     )
     mgr.registry.register(coad)
     mgr.registry.register(cos)
 
-    restore = _fake_tmux({})
-    try:
-        execute_actions(
-            [
-                AgentAction(
-                    action="message_cosolver",
-                    session_id="coad2",
-                    payload={
-                        "message": "status?",
-                        "issue_url": "https://github.com/o/r/issues/42",
-                    },
-                )
-            ],
-            mgr,
-            "runner.py",
-            dry_run=False,
-        )
-    finally:
-        restore()
+    _patch_fake_tmux(monkeypatch)
+    execute_actions(
+        [
+            AgentAction(
+                action="message_cosolver",
+                session_id="coad2",
+                payload={
+                    "message": "status?",
+                    "issue_url": "https://github.com/o/r/issues/42",
+                },
+            )
+        ],
+        mgr,
+        "runner.py",
+        dry_run=False,
+    )
 
-    inbox = list((Path(cos_ws) / "inbox").glob("trigger_*.json"))
-    check(len(inbox) == 1, "issue-42 cosolver received the coadvisor message")
+    inbox = list((cos_ws / "inbox").glob("trigger_*.json"))
+    assert len(inbox) == 1
     body = json.loads(inbox[0].read_text())
-    check(body.get("body") == "status?", "message body delivered")
-    check(body.get("kind") == "coadvisor_notification", "delivered as coadvisor_notification")
+    assert body.get("body") == "status?"
+    assert body.get("kind") == "coadvisor_notification"
 
 
-def test_crash_notifies_coadvisor():
-    print("[crash → coadvisor notification]")
-    mgr = _mgr()
-    co_ws = tempfile.mkdtemp(prefix="sh-co-crash-")
+def test_crash_notifies_coadvisor(tmp_path, monkeypatch):
+    mgr = _mgr(tmp_path)
+    co_ws = tmp_path / "co-crash"
+    cos_ws = tmp_path / "cos-crash"
+    co_ws.mkdir()
+    cos_ws.mkdir()
     coad = AgentSession(
         session_id="coadC",
         role=AgentRole.COADVISOR,
         repo="o/r",
         status=SessionStatus.RUNNING,
         tmux_session_name="coadC",
-        workspace_dir=co_ws,
+        workspace_dir=str(co_ws),
     )
-    cos_ws = tempfile.mkdtemp(prefix="sh-cos-crash-")
-    (Path(cos_ws) / "runner.log").write_text("setting up...\nboom: Traceback (most recent call last)\n")
-    (Path(cos_ws) / "status.json").write_text(json.dumps({"status": "crashed"}))
+    (cos_ws / "runner.log").write_text("setting up...\nboom: Traceback (most recent call last)\n")
+    (cos_ws / "status.json").write_text(json.dumps({"status": "crashed"}))
     cos = AgentSession(
         session_id="cosC",
         role=AgentRole.COSOLVER,
         repo="o/r",
         status=SessionStatus.RUNNING,
         tmux_session_name="cosC",
-        workspace_dir=cos_ws,
+        workspace_dir=str(cos_ws),
         issue_number=16,
     )
     mgr.registry.register(coad)
     mgr.registry.register(cos)
 
-    saved_exists, saved_send = sm.tmux_session_exists, sm.tmux_send_keys
     # Both panes remain alive; the launcher holds the crashed cosolver pane open
     # for debugging, so status.json must drive detection and notification.
-    sm.tmux_session_exists = lambda name: True
-    sm.tmux_send_keys = lambda name, keys: None
-    try:
-        crashed = mgr.registry.reconcile_tmux()
-        check([s.session_id for s in crashed] == ["cosC"], "reconcile returns the newly-crashed cosolver")
-        check(
-            mgr.registry.get_by_id("cosC").status == SessionStatus.CRASHED,
-            "cosolver marked CRASHED",
-        )
-        check(
-            mgr.registry.get_by_id("coadC").status == SessionStatus.RUNNING,
-            "live coadvisor left untouched",
-        )
+    monkeypatch.setattr(sm, "tmux_session_exists", lambda name: True)
+    monkeypatch.setattr(sm, "tmux_send_keys", lambda name, keys: None)
 
-        mgr.notify_coadvisor_of_crashes(crashed)
-        inbox = list((Path(co_ws) / "inbox").glob("trigger_*.json"))
-        check(len(inbox) == 1, "coadvisor received one crash notification")
-        body = json.loads(inbox[0].read_text())
-        check(body.get("kind") == "session_crashed", "kind is session_crashed")
-        check(body.get("number") == 16, "carries the crashed Issue number")
-        check("crashed mid-task" in (body.get("body") or ""), "body describes the crash")
-        check("boom: Traceback" in (body.get("body") or ""), "body includes runner.log tail")
+    crashed = mgr.registry.reconcile_tmux()
+    assert [s.session_id for s in crashed] == ["cosC"]
+    assert mgr.registry.get_by_id("cosC").status == SessionStatus.CRASHED
+    assert mgr.registry.get_by_id("coadC").status == SessionStatus.RUNNING
 
-        # Already-CRASHED session is not re-reported on the next reconcile.
-        check(mgr.registry.reconcile_tmux() == [], "already-crashed not re-reported")
-    finally:
-        sm.tmux_session_exists, sm.tmux_send_keys = saved_exists, saved_send
+    mgr.notify_coadvisor_of_crashes(crashed)
+    inbox = list((co_ws / "inbox").glob("trigger_*.json"))
+    assert len(inbox) == 1
+    body = json.loads(inbox[0].read_text())
+    assert body.get("kind") == "session_crashed"
+    assert body.get("number") == 16
+    assert "crashed mid-task" in (body.get("body") or "")
+    assert "boom: Traceback" in (body.get("body") or "")
+
+    # Already-CRASHED session is not re-reported on the next reconcile.
+    assert mgr.registry.reconcile_tmux() == []
 
     # Notifying about a crashed coadvisor is a no-op (no one to notify, no raise).
     dead_coad = AgentSession(
         session_id="coadX", role=AgentRole.COADVISOR, repo="o/r", status=SessionStatus.CRASHED
     )
     mgr.notify_coadvisor_of_crashes([dead_coad])
-    check(True, "crashed coadvisor notification is a safe no-op")
 
 
-def test_handle_issue_closed():
-    print("[issue closed → stop cosolver + notify]")
-    mgr = _mgr()
-    co_ws = tempfile.mkdtemp(prefix="sh-co-closed-")
+def test_handle_issue_closed(tmp_path, monkeypatch):
+    mgr = _mgr(tmp_path)
+    co_ws = tmp_path / "co-closed"
+    cos_ws = tmp_path / "cos-closed"
+    co_ws.mkdir()
+    cos_ws.mkdir()
     coad = AgentSession(
         session_id="coadZ",
         role=AgentRole.COADVISOR,
         repo="o/r",
         status=SessionStatus.RUNNING,
         tmux_session_name="coadZ",
-        workspace_dir=co_ws,
+        workspace_dir=str(co_ws),
     )
-    cos_ws = tempfile.mkdtemp(prefix="sh-cos-closed-")
-    (Path(cos_ws) / "container.id").write_text("cccontainer\n")
+    (cos_ws / "container.id").write_text("cccontainer\n")
     cos = AgentSession(
         session_id="cosZ",
         role=AgentRole.COSOLVER,
         repo="o/r",
         status=SessionStatus.RUNNING,
         tmux_session_name="cosZ",
-        workspace_dir=cos_ws,
+        workspace_dir=str(cos_ws),
         issue_number=16,
         identity="FishSpeciationLiteratureAgent",
     )
     mgr.registry.register(coad)
     mgr.registry.register(cos)
 
-    seen: dict = {}
-    restore = _fake_tmux(seen)
-    try:
-        ret = mgr.handle_issue_closed("o/r", 16, "https://github.com/o/r/issues/16")
-    finally:
-        restore()
+    seen = _patch_fake_tmux(monkeypatch)
+    ret = mgr.handle_issue_closed("o/r", 16, "https://github.com/o/r/issues/16")
 
-    check(ret is True, "returns True when a cosolver was retired")
-    check(seen.get("docker") == "cccontainer", "cosolver's container was stopped")
-    check(seen.get("killed") == "cosZ", "cosolver's tmux was killed")
-    check(
-        mgr.registry.get_by_id("cosZ").status == SessionStatus.STOPPED,
-        "cosolver marked STOPPED",
-    )
-    inbox = list((Path(co_ws) / "inbox").glob("trigger_*.json"))
-    check(len(inbox) == 1, "coadvisor notified exactly once")
+    assert ret is True
+    assert seen.get("docker") == "cccontainer"
+    assert seen.get("killed") == "cosZ"
+    assert mgr.registry.get_by_id("cosZ").status == SessionStatus.STOPPED
+    inbox = list((co_ws / "inbox").glob("trigger_*.json"))
+    assert len(inbox) == 1
     body = json.loads(inbox[0].read_text())
-    check(body.get("kind") == "issue_closed", "kind is issue_closed")
-    check(body.get("number") == 16, "carries the closed Issue number")
-    check(
-        "FishSpeciationLiteratureAgent" in (body.get("body") or ""),
-        "names the retired Identity",
-    )
+    assert body.get("kind") == "issue_closed"
+    assert body.get("number") == 16
+    assert "FishSpeciationLiteratureAgent" in (body.get("body") or "")
 
     # No cosolver for the Issue → no-op, returns False, no notification/raise.
-    check(mgr.handle_issue_closed("o/r", 999) is False, "no cosolver → False no-op")
+    assert mgr.handle_issue_closed("o/r", 999) is False
 
 
 def test_resume_stopped_cosolver_after_explicit_operator_stop(tmp_path, monkeypatch):
-    print("[resume a stopped/killed cosolver instead of spawning fresh]")
     from sciencehands.app import control
 
     monkeypatch.setenv(control.CONTROL_DIR_ENV, str(tmp_path / "control"))
-    mgr = _mgr()
+    mgr = _mgr(tmp_path)
     sid = "sh_cosolver_o__r__issue16"
     # A prior cosolver for issue 16 that was killed (STOPPED), with an Identity.
     prior = AgentSession(
@@ -703,16 +614,13 @@ def test_resume_stopped_cosolver_after_explicit_operator_stop(tmp_path, monkeypa
         actor="jdwillard19", key="k1", repo="o/r", number=16,
     )
     d = mgr.route_to_cosolver(t)
-    check(not d.rejected_reason and len(d.targets) == 1, "resume yields one target")
+    assert not d.rejected_reason and len(d.targets) == 1
     tgt = d.targets[0]
-    check(tgt.action == "create_and_send", "resume (re)starts the session")
-    check(tgt.session.session_id == sid, "same session id → same workspace/branch")
-    check(tgt.session is prior, "reuses the existing session record, not a fresh one")
-    check(
-        tgt.session.identity == "FishSpeciationLiteratureAgent",
-        "prior Identity carried forward when delegation omits one",
-    )
-    check(tgt.session.status == SessionStatus.STOPPED, "routing does not claim launch before it succeeds")
+    assert tgt.action == "create_and_send"
+    assert tgt.session.session_id == sid
+    assert tgt.session is prior
+    assert tgt.session.identity == "FishSpeciationLiteratureAgent"
+    assert tgt.session.status == SessionStatus.STOPPED
 
     # A brand-new Issue (no prior record) still creates a fresh cosolver.
     t2 = Trigger(
@@ -720,58 +628,52 @@ def test_resume_stopped_cosolver_after_explicit_operator_stop(tmp_path, monkeypa
         actor="a", key="k2", repo="o/r", number=99,
     )
     d2 = mgr.route_to_cosolver(t2, identity="NewAgent", identity_class="literature_agent")
-    check(d2.targets[0].action == "create_and_send", "new issue → create_and_send")
-    check(d2.targets[0].session.session_id.endswith("issue99"), "fresh cosolver for new issue")
-    check(d2.targets[0].session.identity == "NewAgent", "fresh cosolver uses the passed identity")
+    assert d2.targets[0].action == "create_and_send"
+    assert d2.targets[0].session.session_id.endswith("issue99")
+    assert d2.targets[0].session.identity == "NewAgent"
 
     # An explicit new identity on resume overrides the prior one.
     prior.status = SessionStatus.CRASHED
     d3 = mgr.route_to_cosolver(t, identity="RenamedAgent")
-    check(d3.targets[0].session is prior, "still resumes the same record")
-    check(d3.targets[0].session.identity == "RenamedAgent", "explicit identity overrides prior")
+    assert d3.targets[0].session is prior
+    assert d3.targets[0].session.identity == "RenamedAgent"
 
 
-def test_conversation_persistence():
-    print("[conversation persistence: resume vs cold]")
-    import os
-    import uuid as _uuid
-
+def test_conversation_persistence(tmp_path, monkeypatch):
     from sciencehands.app.base_runner import _conversation_persistence
 
-    saved = {k: os.environ.get(k) for k in
-             ("SCIENCEHANDS_PERSIST_CONVERSATIONS", "OH_CONVERSATIONS_PATH", "OH_SECRET_KEY")}
-    try:
-        ws = tempfile.mkdtemp(prefix="sh-persist-")
-        skey = "sh_cosolver_o__r__issue163"
+    for k in ("SCIENCEHANDS_PERSIST_CONVERSATIONS", "OH_CONVERSATIONS_PATH", "OH_SECRET_KEY"):
+        monkeypatch.setenv(k, "")
+        monkeypatch.delenv(k, raising=False)
 
-        # Disabled → no-op, preserves the old (fresh-conversation) behavior.
-        os.environ["SCIENCEHANDS_PERSIST_CONVERSATIONS"] = "0"
-        cid, vol = _conversation_persistence(ws, skey)
-        check(cid is None and vol is None, "disabled → (None, None)")
+    ws = tmp_path / "persist1"
+    ws.mkdir()
+    ws2 = tmp_path / "persist2"
+    ws2.mkdir()
+    skey = "sh_cosolver_o__r__issue163"
 
-        # Enabled → deterministic id + host-mounted store + OH_* env set.
-        os.environ["SCIENCEHANDS_PERSIST_CONVERSATIONS"] = "1"
-        cid1, vol1 = _conversation_persistence(ws, skey)
-        check(isinstance(cid1, _uuid.UUID), "returns a UUID conversation id")
-        check(vol1.endswith(":/sciencehands/conversations"), "mounts onto the server conv path")
-        check(vol1.startswith(os.path.join(ws, "agent_conversations")), "host store under the session workspace")
-        check(os.environ.get("OH_CONVERSATIONS_PATH") == "/sciencehands/conversations", "OH_CONVERSATIONS_PATH set")
-        check(len(os.environ.get("OH_SECRET_KEY", "")) == 64, "stable 32-byte OH_SECRET_KEY set")
-        check(os.path.isdir(os.path.join(ws, "agent_conversations")), "host conv dir created")
+    # Disabled → no-op, preserves the old (fresh-conversation) behavior.
+    monkeypatch.setenv("SCIENCEHANDS_PERSIST_CONVERSATIONS", "0")
+    cid, vol = _conversation_persistence(str(ws), skey)
+    assert cid is None and vol is None
 
-        # Restart same session → SAME id + SAME key (so the server resumes it).
-        key1 = os.environ["OH_SECRET_KEY"]
-        cid2, _ = _conversation_persistence(ws, skey)
-        check(cid2 == cid1, "same session → same conversation id (resume, not fresh)")
-        check(os.environ["OH_SECRET_KEY"] == key1, "secret key stable across restarts")
+    # Enabled → deterministic id + host-mounted store + OH_* env set.
+    monkeypatch.setenv("SCIENCEHANDS_PERSIST_CONVERSATIONS", "1")
+    cid1, vol1 = _conversation_persistence(str(ws), skey)
+    assert isinstance(cid1, uuid.UUID)
+    assert vol1.endswith(":/sciencehands/conversations")
+    assert vol1.startswith(str(ws / "agent_conversations"))
+    assert os.environ.get("OH_CONVERSATIONS_PATH") == "/sciencehands/conversations"
+    assert len(os.environ.get("OH_SECRET_KEY", "")) == 64
+    assert (ws / "agent_conversations").is_dir()
 
-        # Different session → different conversation id.
-        cid3, _ = _conversation_persistence(tempfile.mkdtemp(prefix="sh-persist2-"), "sh_cosolver_o__r__issue999")
-        check(cid3 != cid1, "distinct session → distinct conversation id")
-    finally:
-        for k, v in saved.items():
-            if v is None:
-                os.environ.pop(k, None)
-            else:
-                os.environ[k] = v
+    # Restart same session → SAME id + SAME key (so the server resumes it).
+    key1 = os.environ["OH_SECRET_KEY"]
+    cid2, _ = _conversation_persistence(str(ws), skey)
+    assert cid2 == cid1
+    assert os.environ["OH_SECRET_KEY"] == key1
+
+    # Different session → different conversation id.
+    cid3, _ = _conversation_persistence(str(ws2), "sh_cosolver_o__r__issue999")
+    assert cid3 != cid1
 

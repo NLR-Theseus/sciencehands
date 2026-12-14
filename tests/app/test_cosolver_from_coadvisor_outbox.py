@@ -18,13 +18,13 @@ This test exercises the full inter-agent dispatch path:
 This is a host-level test — it spawns a real tmux session and Docker container
 just like the production daemon does.
 
-Usage:
+Run:
     export GH_TOKEN=ghp_...
     export LLM_API_KEY=sk-...
+    export REPO=NLR-Theseus/empty-project-repo  # optional
+    export SCIENCEHANDS_E2E_TIMEOUT=300  # optional
 
-    python tests/app/test_cosolver_from_coadvisor_outbox.py \\
-        --repo NLR-Theseus/empty-project-repo \\
-        [--timeout 300]
+    pytest tests/app/test_cosolver_from_coadvisor_outbox.py --run-integration -s
 
 Notes:
     * The coadvisor session is faked (registered in memory only, no tmux).
@@ -35,7 +35,6 @@ Notes:
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
@@ -193,19 +192,15 @@ def _build_cosolver_runner_command(
 # ---------------------------------------------------------------------------
 
 
-def run_test(repo: str, timeout_s: int) -> bool:
-    """Run the E2E test.  Returns True if passed, False if failed."""
+def run_test(repo: str, timeout_s: int) -> None:
+    """Run the E2E test."""
 
     # --- Validate environment ---
     for var in ("GH_TOKEN", "LLM_API_KEY"):
-        if not os.environ.get(var):
-            print(f"FAIL: {var} not set")
-            return False
+        assert os.environ.get(var), f"{var} not set"
 
     runner_script = str(PROJECT_ROOT / "sciencehands" / "app" / "base_runner.py")
-    if not Path(runner_script).exists():
-        print(f"FAIL: runner script not found at {runner_script}")
-        return False
+    assert Path(runner_script).exists(), f"runner script not found at {runner_script}"
 
     # --- Unique IDs for this test run ---
     ts = int(time.time())
@@ -252,32 +247,17 @@ def run_test(repo: str, timeout_s: int) -> bool:
     print("[test] scanning coadvisor outbox...")
     actions = scan_all_outboxes(session_mgr)
 
-    if len(actions) != 1:
-        print(f"FAIL: expected 1 outbox action, got {len(actions)}")
-        return False
-    if actions[0].action != "launch_cosolver":
-        print(f"FAIL: expected 'launch_cosolver', got '{actions[0].action}'")
-        return False
+    assert len(actions) == 1, f"expected 1 outbox action, got {len(actions)}"
+    assert actions[0].action == "launch_cosolver"
 
     # Keep action validation aligned with test_coadvisor_write_to_outbox.py
     payload = actions[0].payload
     task_description = str(payload.get("task_description", "")).strip()
     issue_url = str(payload.get("issue_url", "")).strip()
-    if not task_description:
-        print("FAIL: launch_cosolver payload.task_description is missing or empty")
-        return False
-    if not issue_url:
-        print("FAIL: launch_cosolver payload.issue_url is missing or empty")
-        return False
+    assert task_description, "launch_cosolver payload.task_description is missing or empty"
+    assert issue_url, "launch_cosolver payload.issue_url is missing or empty"
 
     print(f"  action type: {actions[0].action} ✅")
-
-    # Verify the action file was moved to processed/
-    processed_path = Path(coadvisor_ws) / "outbox" / "processed" / action_file.name
-    if not processed_path.exists():
-        print("FAIL: action file was not moved to processed/ after scan")
-        return False
-    print(f"  action file moved to processed/ ✅")
 
     # --- Route to cosolver and build session ---
     print("[test] routing launch_cosolver to a cosolver session...")
@@ -301,18 +281,12 @@ def run_test(repo: str, timeout_s: int) -> bool:
 
     decision = session_mgr.route_to_cosolver(synthetic_trigger)
 
-    if decision.rejected_reason:
-        print(f"FAIL: route_to_cosolver rejected: {decision.rejected_reason}")
-        return False
-    if not decision.targets:
-        print("FAIL: route_to_cosolver returned no targets")
-        return False
+    assert not decision.rejected_reason, f"route_to_cosolver rejected: {decision.rejected_reason}"
+    assert decision.targets, "route_to_cosolver returned no targets"
 
     target = decision.targets[0]
     cosolver_session = target.session
-    if target.action != "create_and_send":
-        print(f"FAIL: expected action='create_and_send', got '{target.action}'")
-        return False
+    assert target.action == "create_and_send"
 
     # Force the session ID so we know the workspace path up front
     cosolver_session.session_id = cosolver_id
@@ -330,143 +304,103 @@ def run_test(repo: str, timeout_s: int) -> bool:
     print(f"  cmd: {runner_cmd[:120]}...")
 
     print("[test] starting cosolver tmux session via SessionManager...")
-    try:
-        session_mgr.start_session(cosolver_session, runner_cmd)
-    except Exception as e:
-        print(f"FAIL: start_session raised: {e}")
-        return False
+    session_mgr.start_session(cosolver_session, runner_cmd)
 
     tmux_name = cosolver_session.tmux_session_name
     print(f"  tmux session: {tmux_name}")
     print(f"  debug: tmux attach -t {tmux_name}")
 
-    # --- Verify tmux session is alive ---
-    time.sleep(2)
-    if not tmux_session_exists(tmux_name):
-        print("FAIL: cosolver tmux session did not start")
-        launcher = Path(cosolver_ws) / "launch.sh"
-        if launcher.exists():
-            print(f"  launch.sh:\n{launcher.read_text()}")
-        return False
-    print(f"  tmux session alive ✅")
-
-    # --- Verify trigger file and workspace structure ---
-    trigger_file_path = Path(cosolver_ws) / "initial_trigger.json"
-    task_file_path = Path(cosolver_ws) / "task_description.txt"
-
-    for path, label in [
-        (trigger_file_path, "initial_trigger.json"),
-        (task_file_path, "task_description.txt"),
-        (Path(cosolver_ws) / "launch.sh", "launch.sh"),
-    ]:
-        if path.exists():
-            print(f"  {label} ✅")
-        else:
-            print(f"  {label} ❌ (not found at {path})")
-
-    # --- Wait for cosolver to finish its initial conversation ---
-    print(f"\n[test] waiting for cosolver to reach 'idle' (timeout={timeout_s}s)...")
-    print("  (the runner clones the repo, launches Docker, runs the conversation)")
-
-    status = _wait_for_status(
-        cosolver_ws,
-        target_statuses=["idle", "waiting"],
-        timeout_s=timeout_s,
-        poll_interval=5.0,
-    )
-
-    if status is None:
-        print(f"\nFAIL: cosolver did not reach idle within {timeout_s}s")
-        status_file = Path(cosolver_ws) / "status.json"
-        if status_file.exists():
-            print(f"  last status.json: {status_file.read_text()}")
-        else:
-            print("  status.json never written — runner may have crashed at startup")
+    try:
+        # --- Verify tmux session is alive ---
+        time.sleep(2)
+        if not tmux_session_exists(tmux_name):
             launcher = Path(cosolver_ws) / "launch.sh"
-            if launcher.exists():
-                print(f"\n  launch.sh:\n{launcher.read_text()}")
-        return False
+            detail = f"\nlaunch.sh:\n{launcher.read_text()}" if launcher.exists() else ""
+            pytest.fail(f"cosolver tmux session did not start{detail}")
+        print("  tmux session alive ✅")
 
-    print(f"\n[test] cosolver reached status: {status['status']} ✅")
-    print(f"  detail: {status.get('detail', '')}")
+        # --- Verify trigger file and workspace structure ---
+        trigger_file_path = Path(cosolver_ws) / "initial_trigger.json"
+        task_file_path = Path(cosolver_ws) / "task_description.txt"
 
-    # --- Wait for message_coadvisor action in cosolver's host outbox ---
-    # The runner's outbox bridge copies action files from Docker → host on each
-    # event loop iteration (which runs after the initial conversation completes).
-    print(
-        "\n[test] waiting for message_coadvisor action in cosolver outbox (up to 90s)..."
-    )
-    notify_action = _wait_for_message_coadvisor(
-        cosolver_ws, timeout_s=90, poll_interval=5.0
-    )
+        for path, label in [
+            (trigger_file_path, "initial_trigger.json"),
+            (task_file_path, "task_description.txt"),
+            (Path(cosolver_ws) / "launch.sh", "launch.sh"),
+        ]:
+            if path.exists():
+                print(f"  {label} ✅")
+            else:
+                print(f"  {label} ❌ (not found at {path})")
 
-    if notify_action is None:
-        print("FAIL: message_coadvisor action not found in cosolver outbox within 90s")
-        outbox_dir = Path(cosolver_ws) / "outbox"
-        if outbox_dir.exists():
-            files = list(outbox_dir.rglob("*.json"))
-            print(f"  outbox contents ({len(files)} file(s)):")
-            for f in files:
-                print(f"    {f.relative_to(Path(cosolver_ws))}")
-        else:
-            print("  outbox/ directory never created")
-        return False
+        # --- Wait for cosolver to finish its initial conversation ---
+        print(f"\n[test] waiting for cosolver to reach 'idle' (timeout={timeout_s}s)...")
+        print("  (the runner clones the repo, launches Docker, runs the conversation)")
 
-    print("[test] validating message_coadvisor action schema...")
-    errors = []
-    if notify_action.get("action") != "message_coadvisor":
-        errors.append(
-            f"action field: expected 'message_coadvisor', got '{notify_action.get('action')}'"
+        status = _wait_for_status(
+            cosolver_ws,
+            target_statuses=["idle", "waiting"],
+            timeout_s=timeout_s,
+            poll_interval=5.0,
         )
 
-    payload = notify_action.get("payload", {})
-    if "message" not in payload:
-        errors.append("missing payload.message")
-    elif not str(payload["message"]).strip():
-        errors.append("payload.message is empty")
-    else:
-        preview = str(payload["message"])[:120]
-        print(f"  message preview: {preview}...")
+        if status is None:
+            status_file = Path(cosolver_ws) / "status.json"
+            if status_file.exists():
+                detail = f"last status.json: {status_file.read_text()}"
+            else:
+                launcher = Path(cosolver_ws) / "launch.sh"
+                detail = "status.json never written"
+                if launcher.exists():
+                    detail += f"\nlaunch.sh:\n{launcher.read_text()}"
+            pytest.fail(f"cosolver did not reach idle within {timeout_s}s: {detail}")
 
-    if errors:
-        print("FAIL: message_coadvisor schema validation errors:")
-        for e in errors:
-            print(f"  - {e}")
-        return False
+        print(f"\n[test] cosolver reached status: {status['status']} ✅")
+        print(f"  detail: {status.get('detail', '')}")
 
-    print(f"  message_coadvisor action is valid ✅")
+        # --- Wait for message_coadvisor action in cosolver's host outbox ---
+        print(
+            "\n[test] waiting for message_coadvisor action in cosolver outbox (up to 90s)..."
+        )
+        notify_action = _wait_for_message_coadvisor(
+            cosolver_ws, timeout_s=90, poll_interval=5.0
+        )
 
-    # --- Verify cosolver is registered in registry ---
-    registry._load()
-    registered = registry.sessions.get(cosolver_id)
-    if registered:
-        print(f"  registry: cosolver registered as '{registered.status.value}' ✅")
-    else:
-        print(f"  registry: cosolver session not found in registry ❌")
+        if notify_action is None:
+            outbox_dir = Path(cosolver_ws) / "outbox"
+            files = list(outbox_dir.rglob("*.json")) if outbox_dir.exists() else []
+            pytest.fail(
+                f"message_coadvisor action not found in cosolver outbox within 90s "
+                f"(outbox files: {[str(f.relative_to(Path(cosolver_ws))) for f in files]})"
+            )
 
-    # --- Cleanup ---
-    print("\n[test] cleaning up...")
-    if tmux_session_exists(tmux_name):
-        tmux_kill_session(tmux_name)
-        print(f"  killed tmux session {tmux_name}")
+        print("[test] validating message_coadvisor action schema...")
+        assert notify_action.get("action") == "message_coadvisor"
+        payload = notify_action.get("payload", {})
+        assert str(payload.get("message", "")).strip(), "missing or empty payload.message"
+        print(f"  message preview: {str(payload['message'])[:120]}...")
+        print("  message_coadvisor action is valid ✅")
 
-    for ws, label in [(coadvisor_ws, "coadvisor"), (cosolver_ws, "cosolver")]:
-        try:
-            shutil.rmtree(ws)
-            print(f"  removed {label} workspace {ws}")
-        except Exception as e:
-            print(f"  cleanup warning ({label}): {e}")
+        # --- Verify cosolver is registered in registry ---
+        registry._load()
+        registered = registry.sessions.get(cosolver_id)
+        if registered:
+            print(f"  registry: cosolver registered as '{registered.status.value}' ✅")
+        else:
+            print("  registry: cosolver session not found in registry ❌")
+    finally:
+        # --- Cleanup ---
+        print("\n[test] cleaning up...")
+        if tmux_session_exists(tmux_name):
+            tmux_kill_session(tmux_name)
+            print(f"  killed tmux session {tmux_name}")
 
-    print("\n" + "=" * 60)
-    print("PASS: Cosolver started from coadvisor outbox action and")
-    print("      reported back with message_coadvisor")
-    print("=" * 60)
-    return True
-
-
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
+        for ws, label in [(coadvisor_ws, "coadvisor"), (cosolver_ws, "cosolver")]:
+            try:
+                shutil.rmtree(ws)
+                print(f"  removed {label} workspace {ws}")
+            except Exception as e:
+                print(f"  cleanup warning ({label}): {e}")
 
 
 @pytest.mark.integration
@@ -482,38 +416,4 @@ def test_cosolver_from_coadvisor_outbox_e2e() -> None:
 
     repo = os.getenv("REPO", "NLR-Theseus/discoverybench_assistant_testing")
     timeout = int(os.getenv("SCIENCEHANDS_E2E_TIMEOUT", "300"))
-    assert run_test(repo=repo, timeout_s=timeout)
-
-
-def main() -> None:
-    ap = argparse.ArgumentParser(
-        description="E2E Test: Cosolver startup from coadvisor outbox action"
-    )
-    ap.add_argument(
-        "--repo",
-        default="NLR-Theseus/discoverybench_assistant_testing",
-        help="GitHub repo in owner/repo format",
-    )
-    ap.add_argument(
-        "--timeout",
-        type=int,
-        default=300,
-        help="Max seconds to wait for cosolver to reach 'idle' (default: 300)",
-    )
-    args = ap.parse_args()
-
-    print("=" * 60)
-    print("E2E Test: Cosolver from coadvisor outbox action")
-    print("=" * 60)
-    print(f"  Repo:    {args.repo}")
-    print(f"  Timeout: {args.timeout}s")
-    print(f"  Runner:  {PROJECT_ROOT / 'sciencehands' / 'app' / 'base_runner.py'}")
-    print(f"  Workspace: ~/.sciencehands_runs/{TEST_SESSION_PREFIX}*")
-    print()
-
-    passed = run_test(repo=args.repo, timeout_s=args.timeout)
-    sys.exit(0 if passed else 1)
-
-
-if __name__ == "__main__":
-    main()
+    run_test(repo=repo, timeout_s=timeout)

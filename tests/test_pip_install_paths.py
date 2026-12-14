@@ -67,10 +67,14 @@ def test_home_is_read_at_call_time_not_cached_at_import(tmp_path, monkeypatch):
 
 
 def test_deployment_files_follow_home(tmp_path, monkeypatch):
-    """The conftest fixture stubs these for isolation, so call the real ones."""
-    import importlib
+    """The conftest fixture stubs these for isolation, so load a fresh copy of settings."""
+    import importlib.util
 
-    real = importlib.reload(importlib.import_module("sciencehands.settings"))
+    spec = importlib.util.spec_from_file_location("_real_settings", Path(st.__file__))
+    assert spec and spec.loader
+    real = importlib.util.module_from_spec(spec)
+    monkeypatch.setitem(sys.modules, "_real_settings", real)
+    spec.loader.exec_module(real)
     monkeypatch.setenv(paths.HOME_ENV, str(tmp_path))
 
     assert real.secrets_env_file() == tmp_path.resolve() / "secrets.env"

@@ -24,7 +24,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from sciencehands.github import post_comment
+import requests
+
+from sciencehands.github_host import api_base
 from sciencehands.tools.communication import async_delegate_tool
 from sciencehands.tools.team_management import (
     post_team_discussion_comment,
@@ -329,21 +331,66 @@ def _post_surface_marker(
     repo_dir: Path,
     marker: str,
     token: str,
-) -> tuple[bool, str]:
+    *,
+    dry_run: bool = False,
+) -> tuple[bool, str, int | None]:
     # Lightweight side-effect marker proving the chosen surface path executed:
-    # issue/pr comment via REST helper, discussion comment via GraphQL tool.
+    # issue/pr comment via REST, discussion comment via GraphQL tool.
+    # In dry-run mode, avoid posting comments to prevent hitting GitHub's
+    # per-issue comment cap on long-lived staging issues.
+    if target_surface not in {"issue", "pr", "discussion"}:
+        return False, f"unknown target surface {target_surface}", None
+    if dry_run:
+        target = f"{target_surface} #{target_number}" if target_surface in {"issue", "pr"} else "discussion"
+        return True, f"dry-run: would post marker to {target}", None
+
     owner, repo = repo_slug.split("/", 1)
     if target_surface in {"issue", "pr"}:
+        url = f"{api_base()}/repos/{owner}/{repo}/issues/{int(target_number)}/comments"
         try:
-            post_comment(owner, repo, int(target_number), marker, token)
-            return True, f"posted marker to {target_surface} #{target_number}"
+            resp = requests.post(
+                url,
+                json={"body": marker},
+                headers={
+                    "Authorization": f"Bearer {token}",
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "sciencehands-agentic-scenario-runner",
+                },
+                timeout=30,
+            )
+            if resp.status_code not in (200, 201):
+                raise RuntimeError(
+                    f"GitHub POST /repos/{owner}/{repo}/issues/{int(target_number)}/comments "
+                    f"failed: {resp.status_code} {resp.text}"
+                )
+            comment_id = resp.json().get("id")
+            return (
+                True,
+                f"posted marker to {target_surface} #{target_number}",
+                int(comment_id) if isinstance(comment_id, int) else None,
+            )
         except Exception as exc:
-            return False, f"failed marker post to {target_surface}: {exc}"
-    if target_surface == "discussion":
-        os.environ["SCIENCEHANDS_REPO_DIR"] = str(repo_dir)
-        result = post_team_discussion_comment({"body": marker})
-        return bool(result.get("success")), str(result.get("message") or "")
-    return False, f"unknown target surface {target_surface}"
+            return False, f"failed marker post to {target_surface}: {exc}", None
+    os.environ["SCIENCEHANDS_REPO_DIR"] = str(repo_dir)
+    result = post_team_discussion_comment({"body": marker})
+    return bool(result.get("success")), str(result.get("message") or ""), None
+
+
+def _delete_issue_comment(repo_slug: str, comment_id: int, token: str) -> str:
+    url = f"{api_base()}/repos/{repo_slug}/issues/comments/{comment_id}"
+    try:
+        resp = requests.delete(
+            url,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "sciencehands-agentic-scenario-runner",
+            },
+            timeout=30,
+        )
+        return f"cleanup comment {comment_id}: status={resp.status_code}"
+    except Exception as exc:
+        return f"cleanup comment {comment_id}: error={exc}"
 
 
 def _run_delegate_scenario(
@@ -425,6 +472,7 @@ def main() -> int:
     assertions: list[AssertionRecord] = []
     cleanup_logs: list[str] = []
     created_prs: list[str] = []
+    created_comment_ids: list[int] = []
     extra: dict[str, Any] = {}
     tmp_dir: str | None = None
     status = "passed"
@@ -488,14 +536,17 @@ def main() -> int:
             f"[sciencehands-agentic] scenario={scenario} "
             f"surface={args.target_surface} dry_run={str(dry_run).lower()}"
         )
-        posted, detail = _post_surface_marker(
+        posted, detail, comment_id = _post_surface_marker(
             args.target_surface,
             args.staging_repo,
             args.staging_target_number,
             repo_dir,
             marker,
             token,
+            dry_run=dry_run,
         )
+        if comment_id is not None:
+            created_comment_ids.append(comment_id)
         assertions.append(AssertionRecord("surface-marker", posted, detail))
     except Exception as exc:
         status = "failed"
@@ -511,11 +562,16 @@ def main() -> int:
         )
     finally:
         # Phase 3: deterministic teardown policy based on cleanup_mode.
+        has_failures = status != "passed" or any(not a.passed for a in assertions)
         should_cleanup = (
             args.cleanup_mode == "always"
-            or (args.cleanup_mode == "on-failure" and status != "passed")
+            or (args.cleanup_mode == "on-failure" and has_failures)
         )
         if should_cleanup:
+            for comment_id in created_comment_ids:
+                cleanup_logs.append(
+                    _delete_issue_comment(args.staging_repo, comment_id, token)
+                )
             for pr_url in created_prs:
                 pr_number = _extract_pr_number(pr_url)
                 if not pr_number:

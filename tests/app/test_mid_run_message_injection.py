@@ -25,18 +25,17 @@ The key path under test:
 This is a host-level E2E test that spawns a real tmux session and Docker
 container.  It requires GH_TOKEN, LLM_API_KEY, and a Docker-capable host.
 
-Usage:
+Run:
     export GH_TOKEN=ghp_...
     export LLM_API_KEY=sk-...
+    export REPO=NLR-Theseus/empty-project-repo  # optional
+    export SCIENCEHANDS_E2E_TIMEOUT=400  # optional
 
-    python tests/app/test_mid_run_message_injection.py \\
-        --repo NLR-Theseus/empty-project-repo \\
-        [--timeout 400]
+    pytest tests/app/test_mid_run_message_injection.py --run-integration -s
 """
 
 from __future__ import annotations
 
-import argparse
 import json
 import os
 import re
@@ -68,8 +67,8 @@ TEST_SESSION_PREFIX = "sh_test_inject_"
 # The initial task deliberately anchors on the word "apple".
 # The follow-up steers the cosolver to switch to "orange".
 INITIAL_TASK = (
-    "Skip task_intake, wait 30 seconds and then reply to the coadvisor with the single word: apple. "
-    "THEN proceed to the next action or task. "
+    "Skip task_intake. First use the terminal tool to run `sleep 45`, "
+    "and after that finishes reply to the coadvisor with the single word: apple. "
     "Call the message_coadvisor tool with message='apple'."
 )
 
@@ -80,11 +79,9 @@ STEERING_MESSAGE = (
     "Call the message_coadvisor tool with message='orange'."
 )
 
-# How long (seconds) to wait after starting the cosolver before injecting the
-# follow-up message.  A short delay gives the runner time to start the Docker
-# container and enter its inbox loop, but we deliberately send the follow-up
-# early enough that it may arrive while the first run() is still active.
-INJECTION_DELAY_S = 30
+# Short delay after the runner reports 'running' before injecting the steering
+# follow-up so the initial turn is actively executing its sleep command.
+INJECTION_DELAY_S = 5
 
 
 # ---------------------------------------------------------------------------
@@ -201,18 +198,14 @@ def _extract_issue_number(issue_url: str) -> Optional[int]:
 # ---------------------------------------------------------------------------
 
 
-def run_test(repo: str, timeout_s: int) -> bool:
-    """Run the mid-run injection E2E test. Returns True on pass."""
+def run_test(repo: str, timeout_s: int) -> None:
+    """Run the mid-run injection E2E test."""
 
     for var in ("GH_TOKEN", "LLM_API_KEY"):
-        if not os.environ.get(var):
-            print(f"FAIL: {var} not set")
-            return False
+        assert os.environ.get(var), f"{var} not set"
 
     runner_script = str(PROJECT_ROOT / "sciencehands" / "app" / "base_runner.py")
-    if not Path(runner_script).exists():
-        print(f"FAIL: runner script not found at {runner_script}")
-        return False
+    assert Path(runner_script).exists(), f"runner script not found at {runner_script}"
 
     ts = int(time.time())
     coadvisor_id = f"{TEST_SESSION_PREFIX}coadvisor_{ts}"
@@ -281,37 +274,33 @@ def run_test(repo: str, timeout_s: int) -> bool:
         # 3. Start cosolver in tmux                                        #
         # -------------------------------------------------------------- #
         print("[test] starting cosolver tmux session...")
-        try:
-            session_mgr.start_session(cosolver, runner_cmd)
-        except Exception as e:
-            print(f"FAIL: start_session raised: {e}")
-            return False
+        session_mgr.start_session(cosolver, runner_cmd)
 
         tmux_name = cosolver.tmux_session_name
         time.sleep(2)
-        if not tmux_session_exists(tmux_name):
-            print(f"FAIL: cosolver tmux session '{tmux_name}' did not start")
-            return False
+        assert tmux_session_exists(tmux_name), f"cosolver tmux session '{tmux_name}' did not start"
         print(f"  tmux session alive: {tmux_name} ✅")
         print(f"  debug: tmux attach -t {tmux_name}")
 
         # -------------------------------------------------------------- #
-        # 4. Wait briefly, then inject the steering follow-up message      #
+        # 4. Wait until the runner is actively running, then inject       #
         # -------------------------------------------------------------- #
-        # We inject early — ideally before the initial run() has completed —
-        # to exercise the "thread alive, message injected" path in
-        # _ConversationRunner.ensure_running().  Even if the thread has already
-        # finished by the time we write the trigger file, the inbox loop will
-        # pick it up and start a new thread, which still verifies the end-to-end
-        # steering behaviour.
+        print("\n[test] waiting for cosolver to reach 'running' before injecting steering...")
+        running_status = _wait_for_status(
+            cosolver_ws,
+            target_statuses=["running"],
+            timeout_s=min(120, timeout_s),
+            poll_interval=2.0,
+        )
+        assert running_status is not None, "cosolver did not reach 'running' status"
         print(
-            f"\n[test] waiting {INJECTION_DELAY_S}s before injecting steering message..."
+            f"[test] cosolver running; waiting {INJECTION_DELAY_S}s before injecting steering message..."
         )
         time.sleep(INJECTION_DELAY_S)
 
-        if not tmux_session_exists(tmux_name):
-            print("FAIL: cosolver tmux session exited before steering message was sent")
-            return False
+        assert tmux_session_exists(tmux_name), (
+            "cosolver tmux session exited before steering message was sent"
+        )
 
         steering_trigger = Trigger(
             kind="coadvisor_notification",
@@ -329,8 +318,6 @@ def run_test(repo: str, timeout_s: int) -> bool:
         # -------------------------------------------------------------- #
         # 5. Wait for the cosolver to reach idle                           #
         # -------------------------------------------------------------- #
-        # Allow up to the full test timeout for the cosolver to finish.
-        # Subtract the injection delay we already waited.
         remaining_s = max(60, timeout_s - INJECTION_DELAY_S)
         print(f"\n[test] waiting for cosolver idle (up to {remaining_s}s)...")
         status = _wait_for_status(
@@ -340,11 +327,9 @@ def run_test(repo: str, timeout_s: int) -> bool:
             poll_interval=5.0,
         )
         if status is None:
-            print(f"FAIL: cosolver did not reach idle within {remaining_s}s")
             status_file = Path(cosolver_ws) / "status.json"
-            if status_file.exists():
-                print(f"  last status.json: {status_file.read_text()}")
-            return False
+            detail = f" (last status.json: {status_file.read_text()})" if status_file.exists() else ""
+            pytest.fail(f"cosolver did not reach idle within {remaining_s}s{detail}")
         print(f"  cosolver idle ✅  detail: {status.get('detail', '')}")
 
         # -------------------------------------------------------------- #
@@ -355,14 +340,12 @@ def run_test(repo: str, timeout_s: int) -> bool:
             cosolver_ws, timeout_s=120, poll_interval=5.0
         )
         if notify_action is None:
-            print("FAIL: message_coadvisor action not found in cosolver outbox within 120s")
             outbox_dir = Path(cosolver_ws) / "outbox"
-            if outbox_dir.exists():
-                files = list(outbox_dir.rglob("*.json"))
-                print(f"  outbox contents ({len(files)} file(s)):")
-                for f in files:
-                    print(f"    {f.relative_to(Path(cosolver_ws))}")
-            return False
+            files = list(outbox_dir.rglob("*.json")) if outbox_dir.exists() else []
+            pytest.fail(
+                f"message_coadvisor action not found in cosolver outbox within 120s "
+                f"(outbox files: {[str(f.relative_to(Path(cosolver_ws))) for f in files]})"
+            )
 
         # -------------------------------------------------------------- #
         # 7. Assert steering effect                                        #
@@ -370,30 +353,15 @@ def run_test(repo: str, timeout_s: int) -> bool:
         message = str(notify_action.get("payload", {}).get("message", "")).strip().lower()
         print(f"\n[test] cosolver final message: '{message[:200]}'")
 
-        if "apple" in message:
-            # Not a hard failure — the agent may quote the original task in its
-            # reply.  Emit a warning rather than failing the test outright, since
-            # a word appearing in a quoted context doesn't mean it was the chosen answer.
-            print(
-                "FAIL: 'apple' also found in response; agent may have quoted the "
-                "original task.  Inspect the full message to confirm steering was genuine."
-            )
-            return False
-
-        if "orange" not in message:
-            print(
-                f"FAIL: steering message had no effect — 'orange' not found in response.\n"
-                f"  full message: {message}"
-            )
-            return False
+        assert "apple" not in message, (
+            "'apple' also found in response; inspect full message to confirm steering: "
+            f"{message}"
+        )
+        assert "orange" in message, (
+            f"steering message had no effect — 'orange' not found in response: {message}"
+        )
         print("  'orange' found in response ✅ (steering effect confirmed)")
-
-        print("\n" + "=" * 60)
-        print("PASS: Mid-run injection steering test")
-        print("  cosolver final answer was steered from 'apple' → 'orange'")
-        print("=" * 60)
         passed = True
-        return True
     finally:
         # -------------------------------------------------------------- #
         # 8. Cleanup (always runs, even on early return/timeout/exception) #
@@ -436,44 +404,4 @@ def test_mid_run_message_injection_e2e() -> None:
 
     repo = os.getenv("REPO", "NLR-Theseus/discoverybench_assistant_testing")
     timeout = int(os.getenv("SCIENCEHANDS_E2E_TIMEOUT", "400"))
-    assert run_test(repo=repo, timeout_s=timeout)
-
-
-# ---------------------------------------------------------------------------
-# CLI entry point
-# ---------------------------------------------------------------------------
-
-
-def main() -> None:
-    ap = argparse.ArgumentParser(
-        description="E2E Test: Mid-run message injection with steering effect"
-    )
-    ap.add_argument(
-        "--repo",
-        default="NLR-Theseus/discoverybench_assistant_testing",
-        help="GitHub repo in owner/repo format",
-    )
-    ap.add_argument(
-        "--timeout",
-        type=int,
-        default=400,
-        help="Max seconds to wait for cosolver to finish (default: 400)",
-    )
-    args = ap.parse_args()
-
-    print("=" * 60)
-    print("E2E Test: Mid-run message injection (steering effect)")
-    print("=" * 60)
-    print(f"  Repo:            {args.repo}")
-    print(f"  Timeout:         {args.timeout}s")
-    print(f"  Injection delay: {INJECTION_DELAY_S}s after cosolver starts")
-    print(f"  Initial task:    ask for 'apple'")
-    print(f"  Steering:        override to 'orange'")
-    print()
-
-    passed = run_test(repo=args.repo, timeout_s=args.timeout)
-    sys.exit(0 if passed else 1)
-
-
-if __name__ == "__main__":
-    main()
+    run_test(repo=repo, timeout_s=timeout)

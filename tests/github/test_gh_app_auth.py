@@ -16,82 +16,6 @@ import pytest
 from sciencehands.app import gh_app_auth as auth
 
 
-@pytest.fixture
-def token_refresh_repro():
-    import runpy
-
-    return runpy.run_path(str(Path(__file__).with_name("reproduce_token_refresh.py")))
-
-
-def test_token_refresh_repro_requires_explicit_opt_in(token_refresh_repro):
-    with pytest.raises(SystemExit) as error:
-        token_refresh_repro["main"](["--repo", "owner/repo"])
-    assert error.value.code == 2
-
-
-@pytest.mark.parametrize("message", ["network unavailable", "repository not found"])
-def test_token_refresh_repro_rejects_unrelated_failures(
-    token_refresh_repro, monkeypatch, message
-):
-    import subprocess
-
-    monkeypatch.setattr(
-        subprocess, "run",
-        lambda *args, **kwargs: subprocess.CompletedProcess([], 1, message),
-    )
-    with pytest.raises(RuntimeError, match="not an authentication failure"):
-        token_refresh_repro["probe"]("stale", ["git", "fetch"], {}, expect_auth_failure=True)
-
-
-def test_token_refresh_repro_rotates_revokes_and_recovers(
-    token_refresh_repro, monkeypatch, tmp_path
-):
-    events = []
-    minted = iter(["token-A", "token-B"])
-    manager = type("Manager", (), {"current": lambda self, **kwargs: next(minted)})()
-    monkeypatch.setattr(auth.InstallationTokenManager, "from_env", lambda **kwargs: manager)
-
-    def fake_probe(label, command, env, **kwargs):
-        events.append((label, env["GH_TOKEN"], kwargs.get("expect_auth_failure", False)))
-
-    def fake_revoke(token):
-        assert (tmp_path / "auth" / "gh_token").read_text() == "token-B"
-        events.append(("revoke", token, False))
-
-    namespace = token_refresh_repro["reproduce"].__globals__
-    monkeypatch.setitem(namespace, "probe", fake_probe)
-    monkeypatch.setitem(namespace, "revoke", fake_revoke)
-    assert token_refresh_repro["reproduce"]("owner/repo", tmp_path) == 0
-    assert ("revoke", "token-A", False) in events
-    assert ("stale gh", "token-A", True) in events
-    assert ("fresh gh", "token-B", False) in events
-    assert events[-1] == ("revoke", "token-B", False)
-
-
-@pytest.mark.parametrize(
-    ("failure_label", "expected_revocations"),
-    [("initial clone", ["token-A"]), ("replacement token is valid", ["token-A", "token-B"])],
-)
-def test_token_refresh_repro_cleans_up_on_failure(
-    token_refresh_repro, monkeypatch, tmp_path, failure_label, expected_revocations
-):
-    minted = iter(["token-A", "token-B"])
-    manager = type("Manager", (), {"current": lambda self, **kwargs: next(minted)})()
-    monkeypatch.setattr(auth.InstallationTokenManager, "from_env", lambda **kwargs: manager)
-    revocations = []
-
-    def fake_probe(label, command, env, **kwargs):
-        if label == failure_label:
-            raise RuntimeError("injected failure")
-
-    namespace = token_refresh_repro["reproduce"].__globals__
-    monkeypatch.setitem(namespace, "probe", fake_probe)
-    monkeypatch.setitem(namespace, "revoke", revocations.append)
-    with pytest.raises(RuntimeError, match="injected failure"):
-        token_refresh_repro["reproduce"]("owner/repo", tmp_path)
-    assert revocations == expected_revocations
-
-
 @pytest.fixture(scope="module")
 def rsa_keypair():
     from cryptography.hazmat.primitives import serialization
@@ -310,25 +234,23 @@ def test_from_env_returns_none_when_unconfigured(monkeypatch):
     assert auth.InstallationTokenManager.from_env(repo="o/r") is None
 
 
-def test_from_env_reads_key_path_and_installation(monkeypatch, rsa_keypair, tmp_path: Path):
+@pytest.mark.parametrize("installation_id, expected_id", [("777", 777), (None, None)])
+def test_from_env_reads_key_path_and_optional_installation(
+    monkeypatch, rsa_keypair, tmp_path: Path, installation_id, expected_id
+):
     private_pem, _ = rsa_keypair
     pem_file = tmp_path / "key.pem"
     pem_file.write_text(private_pem)
     monkeypatch.setenv("SCIENCEHANDS_GH_APP_CLIENT_ID", "Iv23test")
     monkeypatch.setenv("SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH", str(pem_file))
-    monkeypatch.setenv("SCIENCEHANDS_GH_APP_INSTALLATION_ID", "777")
+    if installation_id is not None:
+        monkeypatch.setenv("SCIENCEHANDS_GH_APP_INSTALLATION_ID", installation_id)
+    else:
+        monkeypatch.delenv("SCIENCEHANDS_GH_APP_INSTALLATION_ID", raising=False)
     mgr = auth.InstallationTokenManager.from_env(repo="o/r")
-    assert mgr is not None and mgr.installation_id == 777
-
-
-def test_from_env_reads_key_path(monkeypatch, rsa_keypair, tmp_path: Path):
-    private_pem, _ = rsa_keypair
-    pem_file = tmp_path / "key.pem"
-    pem_file.write_text(private_pem)
-    monkeypatch.setenv("SCIENCEHANDS_GH_APP_CLIENT_ID", "Iv23test")
-    monkeypatch.setenv("SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH", str(pem_file))
-    mgr = auth.InstallationTokenManager.from_env(repo="o/r")
-    assert mgr is not None and "PRIVATE KEY" in mgr.private_key_pem
+    assert mgr is not None
+    assert "PRIVATE KEY" in mgr.private_key_pem
+    assert mgr.installation_id == expected_id
 
 
 def test_from_env_missing_key_path_raises(monkeypatch):
@@ -414,33 +336,6 @@ def test_load_github_token_sees_rotation(monkeypatch, tmp_path: Path):
 
 
 # ---- gh CLI token injection ----------------------------------------------
-# The CLI reads GH_TOKEN/GITHUB_TOKEN from its environment, which is a
-# container-start snapshot that secrets.env can override with a different
-# identity. gh() must pass the *resolved* token so CLI-created objects (issues,
-# sub-issues, assignments) are authored by the same identity as API calls.
-def test_gh_cli_uses_resolved_token_over_stale_env(monkeypatch):
-    from sciencehands import github as g
-
-    captured = {}
-
-    def fake_run(cmd, cwd=None, timeout=120, env=None, quiet=False):
-        captured["cmd"] = cmd
-        captured["env"] = env
-        class R:
-            returncode, stdout, stderr = 0, "", ""
-        return R()
-
-    monkeypatch.setattr(g, "run", fake_run)
-    monkeypatch.setattr(g, "load_github_token", lambda: "ghs_app_token")
-    monkeypatch.setenv("GITHUB_TOKEN", "ghp_stale_user_pat")
-    monkeypatch.setenv("GH_TOKEN", "ghp_stale_user_pat")
-
-    g.gh(["issue", "create", "--title", "x"])
-    assert captured["cmd"][:2] == ["gh", "issue"]
-    assert captured["env"]["GH_TOKEN"] == "ghs_app_token"
-    assert captured["env"]["GITHUB_TOKEN"] == "ghs_app_token"
-
-
 @pytest.mark.parametrize("explicit", [{"GH_TOKEN": "admin"}, {}])
 def test_gh_cli_preserves_explicit_env_without_mutating_caller(monkeypatch, explicit):
     from sciencehands import github

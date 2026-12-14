@@ -1,38 +1,30 @@
-"""Smoke runner for tools exposed by thes_mcp/coadvisor/mcp_server.py.
+"""Integration smoke test for tools exposed by thes_mcp/coadvisor/mcp_server.py.
 
-This file is an integration-style script (not pytest-style unit tests): it spins up
-an OpenHands coadvisor agent in DockerWorkspace and asks it to call MCP tools with
-realistic payloads.
+Spins up an OpenHands coadvisor agent in DockerWorkspace and asks it to call
+MCP tools with realistic payloads.
 
 LLM_BASE_URL overrides the container-facing LiteLLM URL, including gateway IPs.
 
-Usage:
-    # Run all scenarios
-    python tests/tools/test_coadvisor_communication_mcp.py
-
-    # Run a single scenario
-    python tests/tools/test_coadvisor_communication_mcp.py --tool async_delegate_tool
+Run:
+    pytest tests/tools/test_coadvisor_communication_mcp.py --run-integration -s
 """
 
 
-import argparse
 import os
 from pathlib import Path
-import random
 
 import pytest
 
 from openhands.sdk import Conversation, LLM
 from openhands.workspace import DockerWorkspace
 
+from sciencehands import settings
 from sciencehands.agents import ScienceHandsAgent
 from sciencehands.common import detect_platform, load_yaml
+from tests.live_support import configured_llm_base_url, require_live_environment
 
 DEFAULT_REPO = "NLR-Theseus/empty-project-repo"
 DEFAULT_ISSUE_URL = f"https://github.com/{DEFAULT_REPO}/issues/13"
-DEFAULT_SERVER_IMAGE = os.getenv(
-    "SCIENCEHANDS_AGENT_SERVER_IMAGE",
-)
 
 # Tool/scenario name -> prompt to execute
 TOOL_PROMPTS = {
@@ -83,12 +75,11 @@ def run_smoke(
     issue_url: str,
     tool: str | None,
     query: str | None,
-    server_image: str | None,
-    host_port: int,
-    *,
-    skip_on_missing_env: bool = False,
+    server_image: str,
+    host_port: int | None,
+    tmp_path: Path,
 ) -> None:
-    sciencehands_dir = Path(os.getcwd())
+    sciencehands_dir = Path(__file__).resolve().parents[2]
     coadvisor_config_path = (
         sciencehands_dir
         / "sciencehands"
@@ -98,29 +89,27 @@ def run_smoke(
         / "default.yaml"
     )
     coadvisor_config = load_yaml(coadvisor_config_path)
+    coadvisor_config["default"]["model"] = llm_model
+    coadvisor_config["default"]["condenser_model"] = llm_model
 
     gh_token = os.getenv("GH_TOKEN", "") or os.getenv("GITHUB_TOKEN", "")
-    if not gh_token:
-        msg = "GH_TOKEN or GITHUB_TOKEN must be set for coadvisor MCP smoke tests"
-        if skip_on_missing_env:
-            pytest.skip(msg)
-        raise RuntimeError(msg)
-    if not server_image:
-        msg = "SCIENCEHANDS_AGENT_SERVER_IMAGE must be set for coadvisor MCP smoke tests"
-        if skip_on_missing_env:
-            pytest.skip(msg)
-        raise RuntimeError(msg)
+    llm_api_key = os.getenv("LLM_API_KEY", "sk-1234")
+    llm_base_url = configured_llm_base_url(os.environ)
 
     llm = LLM(
         model=llm_model,
-        api_key="sk-1234",
-        base_url=os.environ.get("LLM_BASE_URL", "http://host.docker.internal:4000"),
+        api_key=llm_api_key,
+        base_url=llm_base_url,
     )
 
     tools_to_run = [tool] if tool else list(TOOL_PROMPTS.keys())
 
+    secrets_file = tmp_path / "secrets.env"
+    secrets_file.write_text("", encoding="utf-8")
+    secrets_file.chmod(0o644)
+
     mount_dir = f"{sciencehands_dir}/thes_mcp:/workspace/thes_mcp"
-    secrets_dir = f"{sciencehands_dir}/secrets.env:/run/secrets/secrets.env"
+    secrets_dir = f"{secrets_file}:/run/secrets/secrets.env:ro"
     system_prompt_dir = (
         f"{sciencehands_dir}/sciencehands/agents/prompts/coadvisor:"
         "/workspace/agents/prompts/coadvisor"
@@ -160,14 +149,20 @@ def run_smoke(
             )
             agent = agent_builder.create(llm=llm)
 
-            conversation = Conversation(agent=agent, workspace=workspace)
-
-            print("=" * 100)
-            print(f"Tool under test: {tool_name}")
-            print(f"Prompt: {prompt}")
-            print("=" * 100)
-            conversation.send_message(prompt)
-            conversation.run()
+            conversation = Conversation(
+                agent=agent,
+                workspace=workspace,
+                secrets={"LLM_API_KEY": llm_api_key, "GH_TOKEN": gh_token},
+            )
+            try:
+                print("=" * 100)
+                print(f"Tool under test: {tool_name}")
+                print(f"Prompt: {prompt}")
+                print("=" * 100)
+                conversation.send_message(prompt)
+                conversation.run()
+            finally:
+                conversation.close()
 
             if tool_name in {
                 "async_delegate_tool",
@@ -184,81 +179,18 @@ def run_smoke(
 @pytest.mark.llm
 @pytest.mark.network
 @pytest.mark.slow
-def test_coadvisor_communication_mcp_smoke() -> None:
-    # avoid Port X is not available
-    random_host_port = random.randint(8000, 9000)
+def test_coadvisor_communication_mcp_smoke(tmp_path: Path) -> None:
+    require_live_environment(("GH_TOKEN", "LLM_API_KEY"), executables=("docker",))
+    server_image = os.getenv(
+        "SCIENCEHANDS_AGENT_SERVER_IMAGE", settings.DEFAULT_AGENT_SERVER_IMAGE
+    )
     run_smoke(
-        llm_model="litellm_proxy/gpt-5-mini",
+        llm_model=os.getenv("LLM_MODEL", "litellm_proxy/gpt-5-mini"),
         repo=DEFAULT_REPO,
         issue_url=DEFAULT_ISSUE_URL,
         tool=None,
         query=None,
-        server_image=DEFAULT_SERVER_IMAGE,
-        host_port=random_host_port,
-        skip_on_missing_env=True,
+        server_image=server_image,
+        host_port=None,
+        tmp_path=tmp_path,
     )
-
-
-def main() -> None:
-    parser = argparse.ArgumentParser(
-        description="Exercise individual coadvisor_communication MCP tool calls via the OpenHands SDK in DockerWorkspace."
-    )
-    parser.add_argument(
-        "--llm",
-        type=str,
-        default="litellm_proxy/us.anthropic.claude-sonnet-4-5-20250929-v1:0",
-        help="LLM model to use for the agent.",
-    )
-    parser.add_argument(
-        "--repo",
-        type=str,
-        default=DEFAULT_REPO,
-        help="GitHub repo in owner/name format used for container workspace context.",
-    )
-    parser.add_argument(
-        "--issue-url",
-        type=str,
-        default=DEFAULT_ISSUE_URL,
-        help="Issue URL to use in tool prompts.",
-    )
-    parser.add_argument(
-        "--tool",
-        type=str,
-        choices=list(TOOL_PROMPTS.keys()),
-        default=None,
-        help="Which MCP tool scenario to exercise. If omitted, runs all scenarios sequentially.",
-    )
-    parser.add_argument(
-        "--query",
-        type=str,
-        default=None,
-        help="Override the default prompt for the selected tool.",
-    )
-    parser.add_argument(
-        "--server-image",
-        type=str,
-        default=DEFAULT_SERVER_IMAGE,
-        help="Agent-server Docker image for DockerWorkspace.",
-    )
-    parser.add_argument(
-        "--host-port",
-        type=int,
-        default=8010,
-        help="Host port used by DockerWorkspace agent server.",
-    )
-    args = parser.parse_args()
-
-    run_smoke(
-        llm_model=args.llm,
-        repo=args.repo,
-        issue_url=args.issue_url,
-        tool=args.tool,
-        query=args.query,
-        server_image=args.server_image,
-        host_port=args.host_port,
-        skip_on_missing_env=False,
-    )
-
-
-if __name__ == "__main__":
-    main()

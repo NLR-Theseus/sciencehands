@@ -33,8 +33,8 @@ heartbeat_interval_step_hours: 0.5
 # For a full peer scientific advisor, see level3_scientific_team_advisor.yaml.
 
 shared: &shared
-  model: litellm_proxy/gpt-5.4
-  condenser_model: litellm_proxy/gpt-5-mini
+  #model: litellm_proxy/gpt-5.4
+  #condenser_model: litellm_proxy/gpt-5-mini
   system_prompt:
     filename: auto_approve.aa.j2
   enable_team_management: false

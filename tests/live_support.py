@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 import os
 from pathlib import Path
 import select
@@ -10,6 +11,7 @@ import signal
 import subprocess
 import sys
 import time
+from urllib.parse import urlsplit
 import uuid
 from typing import TextIO
 import json
@@ -19,6 +21,89 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "sciencehands" / "app" / "base_runner.py"
+DEFAULT_DOCKER_LLM_BASE_URL = "http://host.docker.internal:4000/v1"
+# Dedicated private sandbox repos + open test issue for live GitHub integration
+# tests. Override via SCIENCEHANDS_LIVE_GH_REPO / SCIENCEHANDS_LIVE_GH_ISSUE /
+# SCIENCEHANDS_LIVE_RESET_REPO / SCIENCEHANDS_LIVE_GH_SECOND_REPO. Contributors
+# outside NLR-Theseus without access to these private repos skip cleanly.
+DEFAULT_LIVE_GH_REPO = "NLR-Theseus/sciencehands-github-integration-tests"
+DEFAULT_LIVE_GH_DESTRUCTIVE_REPO = (
+    "NLR-Theseus/sciencehands-github-integration-tests-destructive"
+)
+DEFAULT_LIVE_GH_ISSUE = "70"
+_PRIVATE_DEFAULT_REPOS = {DEFAULT_LIVE_GH_REPO, DEFAULT_LIVE_GH_DESTRUCTIVE_REPO}
+_LIVE_REPO_DEFAULTS = {
+    "SCIENCEHANDS_LIVE_GH_REPO": DEFAULT_LIVE_GH_REPO,
+    "SCIENCEHANDS_LIVE_RESET_REPO": DEFAULT_LIVE_GH_DESTRUCTIVE_REPO,
+    "SCIENCEHANDS_LIVE_GH_SECOND_REPO": DEFAULT_LIVE_GH_DESTRUCTIVE_REPO,
+    "REPO": DEFAULT_LIVE_GH_REPO,
+}
+_REPO_ACCESS_CACHE: dict[str, bool] = {}
+_DEFAULTED_LIVE_ENV_KEYS: list[str] = []
+
+
+def restore_defaulted_live_env() -> None:
+    """Undo any live-test env defaults applied by require_live_environment."""
+    while _DEFAULTED_LIVE_ENV_KEYS:
+        os.environ.pop(_DEFAULTED_LIVE_ENV_KEYS.pop(), None)
+
+
+def ensure_live_repo_accessible(repo: str) -> None:
+    """Skip cleanly when a default private NLR-Theseus sandbox repo is unreachable."""
+    if repo not in _PRIVATE_DEFAULT_REPOS:
+        return
+    accessible = _REPO_ACCESS_CACHE.get(repo)
+    if accessible is None:
+        import requests
+        from sciencehands import github_host as ghhost
+
+        token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+        if not token:
+            accessible = False
+        else:
+            try:
+                resp = requests.get(
+                    f"{ghhost.api_base()}/repos/{repo}",
+                    headers={
+                        "Authorization": f"Bearer {token}",
+                        "Accept": "application/vnd.github+json",
+                    },
+                    timeout=15,
+                )
+                accessible = resp.status_code == 200
+            except requests.RequestException:
+                accessible = False
+        _REPO_ACCESS_CACHE[repo] = accessible
+    if not accessible:
+        pytest.skip(
+            f"No access to private default test repo {repo}; set "
+            "SCIENCEHANDS_LIVE_GH_REPO / SCIENCEHANDS_LIVE_RESET_REPO to your own test repo"
+        )
+
+
+def validate_llm_base_url(value: str) -> str:
+    """Validate and normalize a LiteLLM HTTP(S) base URL reachable from Docker."""
+    try:
+        parsed = urlsplit(value)
+        valid = parsed.scheme in {"http", "https"} and parsed.hostname and (
+            parsed.port is None or parsed.port > 0
+        )
+    except ValueError as exc:
+        raise ValueError(f"Invalid LiteLLM URL: {exc}") from exc
+    if not valid:
+        raise ValueError("LiteLLM URL must be an absolute HTTP(S) URL")
+    return value.rstrip("/")
+
+
+def configured_llm_base_url(
+    environ: Mapping[str, str] | None = None,
+    *,
+    override_var: str | None = None,
+    default: str = DEFAULT_DOCKER_LLM_BASE_URL,
+) -> str:
+    env = os.environ if environ is None else environ
+    raw = (env.get(override_var) if override_var else None) or env.get("LLM_BASE_URL") or default
+    return validate_llm_base_url(raw)
 
 
 @contextmanager
@@ -39,12 +124,52 @@ def temporary_environment(**values: str | None):
                 os.environ[key] = value
 
 
+@contextmanager
+def without_active_team_overlay():
+    """Temporarily hide sciencehands/_active_team.json so default.yaml is used."""
+    active_team = ROOT / "sciencehands" / "_active_team.json"
+    saved = active_team.read_bytes() if active_team.is_file() else None
+    if saved is not None:
+        active_team.unlink(missing_ok=True)
+    try:
+        yield
+    finally:
+        if saved is not None:
+            active_team.write_bytes(saved)
+
+
 def require_live_environment(
     names: tuple[str, ...], *, executables: tuple[str, ...] = ("docker", "tmux")
 ) -> None:
-    missing = [name for name in names if not os.environ.get(name)]
+    resolved_defaults: dict[str, str] = {}
+    for name in names:
+        if name in _LIVE_REPO_DEFAULTS and not os.environ.get(name):
+            resolved_defaults[name] = _LIVE_REPO_DEFAULTS[name]
+    if "SCIENCEHANDS_LIVE_GH_ISSUE" in names and not os.environ.get("SCIENCEHANDS_LIVE_GH_ISSUE"):
+        effective_repo = (
+            os.environ.get("SCIENCEHANDS_LIVE_GH_REPO")
+            or resolved_defaults.get("SCIENCEHANDS_LIVE_GH_REPO")
+        )
+        if effective_repo == DEFAULT_LIVE_GH_REPO:
+            resolved_defaults["SCIENCEHANDS_LIVE_GH_ISSUE"] = DEFAULT_LIVE_GH_ISSUE
+
+    missing = [
+        name for name in names
+        if not os.environ.get(name) and name not in resolved_defaults
+    ]
     if missing:
         pytest.skip("Live test requires: " + ", ".join(missing))
+
+    for name in names:
+        if name in _LIVE_REPO_DEFAULTS:
+            repo = os.environ.get(name) or resolved_defaults.get(name, "")
+            if repo in _PRIVATE_DEFAULT_REPOS:
+                ensure_live_repo_accessible(repo)
+
+    for name, value in resolved_defaults.items():
+        os.environ[name] = value
+        _DEFAULTED_LIVE_ENV_KEYS.append(name)
+
     for executable in executables:
         assert shutil.which(executable), f"{executable} is required"
     if "docker" in executables:
@@ -70,6 +195,7 @@ def isolate_live_runtime(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
         "PATH": str(Path(sys.executable).parent) + os.pathsep + os.environ["PATH"],
     }.items():
         monkeypatch.setenv(name, value)
+    monkeypatch.delenv("SCIENCEHANDS_TEAM", raising=False)
 
 
 def leftover_resources(tmp_path: Path) -> list[str]:
@@ -80,11 +206,14 @@ def leftover_resources(tmp_path: Path) -> list[str]:
     leftovers = [f"container {cid[:12]}" for cid in sorted(containers_mounting(tmp_path))]
     runs = tmp_path / "runs"
     workspaces = [p for p in runs.iterdir() if p.is_dir()] if runs.is_dir() else []
-    tmux = subprocess.run(
-        ["tmux", "list-sessions", "-F", "#{session_name}"],
-        capture_output=True, text=True, timeout=30,
-    )
-    tmux_names = set(tmux.stdout.split()) if tmux.returncode == 0 else set()
+    tmux_names: set[str] = set()
+    if shutil.which("tmux"):
+        tmux = subprocess.run(
+            ["tmux", "list-sessions", "-F", "#{session_name}"],
+            capture_output=True, text=True, timeout=30,
+        )
+        if tmux.returncode == 0:
+            tmux_names = set(tmux.stdout.split())
     for workspace in workspaces:
         if runner_lock.runner_alive(workspace):
             leftovers.append(f"runner {workspace.name}")
@@ -93,23 +222,24 @@ def leftover_resources(tmp_path: Path) -> list[str]:
     return leftovers
 
 
-def restore_tmp_path_ownership(tmp_path: Path) -> None:
+def restore_tmp_path_ownership(tmp_path: Path, *, image: str | None = None) -> None:
     """Final cleanup: verify nothing test-owned survived, then reclaim the tree.
 
     A cleanup attempt is not proof of cleanup, so leftovers fail the test.
     """
     leftovers = leftover_resources(tmp_path) if shutil.which("docker") else []
-    _restore_ownership(tmp_path)
+    _restore_ownership(tmp_path, image=image)
     if leftovers:
         raise AssertionError("Live test left resources behind: " + ", ".join(leftovers))
 
 
-def _restore_ownership(tmp_path: Path) -> None:
+def _restore_ownership(tmp_path: Path, *, image: str | None = None) -> None:
+    target_image = image or os.environ["SCIENCEHANDS_AGENT_SERVER_IMAGE"]
     subprocess.run(
         [
             "docker", "run", "--rm", "--network", "none", "--user", "0:0",
             "--volume", f"{tmp_path}:/test-root", "--entrypoint", "/bin/sh",
-            os.environ["SCIENCEHANDS_AGENT_SERVER_IMAGE"],
+            target_image,
             "-c", 'chown -hR "$1:$2" /test-root', "cleanup",
             str(os.getuid()), str(os.getgid()),
         ],
@@ -242,18 +372,33 @@ def lifecycle_lock_path(repo: str) -> Path:
 
 
 def flock_waiters(lock_path: Path) -> set[int]:
-    """PIDs currently blocked in ``flock`` on ``lock_path`` (Linux ``/proc/locks``)."""
-    inode = lock_path.stat().st_ino
-    waiters: set[int] = set()
-    for line in Path("/proc/locks").read_text().splitlines():
-        fields = line.split()
-        if "->" not in fields or "FLOCK" not in fields:
-            continue
-        for index, field in enumerate(fields):
-            parts = field.split(":")
-            if len(parts) == 3 and parts[2].isdigit() and int(parts[2]) == inode:
-                waiters.add(int(fields[index - 1]))
-    return waiters
+    """PIDs currently waiting on ``lock_path`` (Linux ``/proc/locks``, macOS ``lsof``)."""
+    proc_locks = Path("/proc/locks")
+    if proc_locks.is_file():
+        inode = lock_path.stat().st_ino
+        waiters: set[int] = set()
+        for line in proc_locks.read_text().splitlines():
+            fields = line.split()
+            if "->" not in fields or "FLOCK" not in fields:
+                continue
+            for index, field in enumerate(fields):
+                parts = field.split(":")
+                if len(parts) == 3 and parts[2].isdigit() and int(parts[2]) == inode:
+                    waiters.add(int(fields[index - 1]))
+        return waiters
+
+    # macOS/BSD have no /proc/locks: any other process holding the lock file open
+    # while the test holds the exclusive flock has reached the lock acquisition path.
+    result = subprocess.run(
+        ["lsof", "-t", str(lock_path)],
+        capture_output=True, text=True, check=False, timeout=10,
+    )
+    self_pid = os.getpid()
+    return {
+        int(line)
+        for line in result.stdout.splitlines()
+        if line.strip().isdigit() and int(line) != self_pid
+    }
 
 
 def wait_for_flock_waiters(lock_path: Path, pids: set[int], *, timeout: float = 30) -> None:
@@ -323,8 +468,6 @@ class LiveDaemon:
         env["PYTHONUNBUFFERED"] = "1"
         env["DRY_RUN"] = "0"
         env.pop("SCIENCEHANDS_HUMAN_ADVISOR_AUTO_LABEL", None)
-        env.pop("SCIENCEHANDS_GH_APP_CLIENT_ID", None)
-        env.pop("SCIENCEHANDS_GH_APP_PRIVATE_KEY_PATH", None)
         env.update(extra_env or {})
         command = [
             sys.executable, "-m", "sciencehands.cli", "start",

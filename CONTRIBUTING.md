@@ -1,12 +1,13 @@
 # Contributing to ScienceHands
 
 Thank you for your interest in contributing to ScienceHands, an asynchronous
-collaboration platform where humans and LLM science-assistant agents work
+collaboration platform where humans and science agents work
 together through GitHub issues, pull requests and Discussions.
 
 This project is developed by researchers at the National Laboratory of the
 Rockies (NLR), Pacific Northwest National Laboratory and collaborating
 institutions. Contributions from the community are welcome.
+We cannot promise that we will be able to accept every contribution.
 
 ## Code of Conduct
 

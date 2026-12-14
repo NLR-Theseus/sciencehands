@@ -35,7 +35,12 @@ from sciencehands.app.transcript import render
 from sciencehands.common import detect_platform
 from sciencehands.github_host import api_base
 from sciencehands.viewer.event_reader import discover_sessions
-from tests.live_support import restore_tmp_path_ownership, temporary_environment
+from tests.live_support import (
+    DEFAULT_LIVE_GH_REPO,
+    ensure_live_repo_accessible,
+    restore_tmp_path_ownership,
+    temporary_environment,
+)
 
 pytestmark = [
     pytest.mark.integration, pytest.mark.docker, pytest.mark.network,
@@ -65,12 +70,13 @@ def _run_turn(
 
 def test_live_failed_conversation_posts_one_recovery_reply_and_recovers(tmp_path):
     required = (
-        "SCIENCEHANDS_LIVE_GH_REPO", "GH_TOKEN", "LLM_API_KEY",
+        "GH_TOKEN", "LLM_API_KEY",
         "LLM_BASE_URL", "SCIENCEHANDS_AGENT_SERVER_IMAGE",
     )
     if any(not os.getenv(key) for key in required):
         pytest.skip("Explicit live GitHub/LLM/Docker test settings are required")
-    repo = os.environ["SCIENCEHANDS_LIVE_GH_REPO"]
+    repo = os.getenv("SCIENCEHANDS_LIVE_GH_REPO", DEFAULT_LIVE_GH_REPO)
+    ensure_live_repo_accessible(repo)
     if not any(part in repo.lower() for part in ("test", "staging", "sandbox")):
         pytest.fail("SCIENCEHANDS_LIVE_GH_REPO must be a test/staging/sandbox repository")
     manager = InstallationTokenManager.from_env(repo=repo)

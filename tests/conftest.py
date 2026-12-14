@@ -156,6 +156,50 @@ def isolated_control_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Pat
 
 
 @pytest.fixture(autouse=True)
+def isolated_auth_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Keep tests isolated from any host ~/.sciencehands_auth token files."""
+    auth_dir = tmp_path / "sciencehands_auth"
+    monkeypatch.setenv("SCIENCEHANDS_AUTH_DIR", str(auth_dir))
+    return auth_dir
+
+
+@pytest.fixture(autouse=True)
+def isolated_team_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep tests from inheriting an ambient SCIENCEHANDS_TEAM overlay."""
+    monkeypatch.delenv("SCIENCEHANDS_TEAM", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def isolated_subagent_registry() -> Iterator[None]:
+    """Restore OpenHands's process-global subagent registry after each test."""
+    import sys
+
+    mod = sys.modules.get("openhands.sdk.subagent.registry")
+    before = None
+    if mod is not None:
+        with mod._registry_lock:
+            before = dict(mod._agent_factories)
+    yield
+    mod = sys.modules.get("openhands.sdk.subagent.registry")
+    if mod is not None:
+        with mod._registry_lock:
+            mod._agent_factories.clear()
+            if before is not None:
+                mod._agent_factories.update(before)
+
+
+@pytest.fixture(autouse=True)
+def restored_live_env_defaults() -> Iterator[None]:
+    """Undo any live-test env defaults applied by live_support.require_live_environment."""
+    import sys
+
+    yield
+    mod = sys.modules.get("tests.live_support")
+    if mod is not None:
+        mod.restore_defaulted_live_env()
+
+
+@pytest.fixture(autouse=True)
 def isolated_session_registry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Point the registry readers at a scratch file.
 

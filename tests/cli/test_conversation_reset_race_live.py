@@ -12,8 +12,10 @@ import json
 import os
 from pathlib import Path
 import pty
+import select
 import subprocess
 import sys
+import time
 import uuid
 
 import pytest
@@ -95,15 +97,24 @@ def _reset_process(repo: str, *selector: str) -> tuple[subprocess.Popen[bytes], 
 def _drain(process: subprocess.Popen[bytes], output_fd: int, prior: bytes = b"") -> bytes:
     """Wait for exit and return everything the process wrote to its terminal."""
     output = bytearray(prior)
-    process.wait(timeout=60)
+    deadline = time.monotonic() + 60
     while True:
-        try:
-            chunk = os.read(output_fd, 4096)
-        except OSError:
+        remaining = max(0.0, deadline - time.monotonic())
+        readable, _, _ = select.select([output_fd], [], [], min(0.1, remaining))
+        if readable:
+            try:
+                chunk = os.read(output_fd, 4096)
+            except OSError:
+                break
+            if not chunk:
+                break
+            output.extend(chunk)
+            continue
+        if process.poll() is not None:
             break
-        if not chunk:
-            break
-        output.extend(chunk)
+        if time.monotonic() >= deadline:
+            raise subprocess.TimeoutExpired(process.args, 60)
+    process.wait(timeout=5)
     return bytes(output)
 
 

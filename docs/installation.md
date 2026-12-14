@@ -165,6 +165,40 @@ ScienceHands acts on GitHub as a dedicated GitHub App (personal access tokens ar
 
 <video src="../assets/screenshots/github-app-create.mp4" autoplay loop muted playsinline controls width="100%" aria-label="Running sciencehands github-app create opens GitHub's pre-filled Create GitHub App page"></video>
 
+ScienceHands also requires a Team Renderer App for managing team updates on GitHub. 
+If you joined your team's ScienceHands App with
+`sciencehands github-app join`, the shared settings may already include the renderer ID. Confirm the resolved values with `sciencehands config show`.
+
+Otherwise, you'll need to create a new one as described below.
+
+??? note "Reuse the Team Renderer App"
+
+    To reuse an existing renderer, answer **No** to creating a new one. If its
+    App ID is not already configured, enter it when prompted. This is the App ID,
+    not the installation ID; ask someone who manages the App or find it on the App's settings page or with
+    `gh api apps/RENDERER_SLUG --jq .id`. If its installation already covers your
+    repo, leave the installation ID blank. If the
+    installation covers only selected repos and yours isn't included, enter the
+    **installation ID** from the renderer's **Configure** URL (not the App ID).
+    The installer asks before granting that installation access to the named repo.
+    If you decline, it warns that team updates may fail and asks whether to continue.
+    If your account can't grant access, ask the installation owner to add the repo.
+    If the App exists but isn't installed on the account yet, install the existing App
+    through GitHub instead. Separately, make sure the repo can access the
+    `TEAM_RENDER_APP_ID` and `TEAM_RENDER_APP_PRIVATE_KEY` Actions secrets.
+
+??? note "Create the Team Renderer App"
+
+    To create a new renderer App, run the following command:
+
+    ```bash
+    sciencehands github-app create --renderer --repo OWNER/REPO
+    ```
+
+    Click **Create GitHub App** and **Install** when prompted. See
+    [The Team Renderer App](github-app.md#the-team-renderer-app) and
+    [Ruleset bypass automation](github-app.md#ruleset-bypass-automation).
+
 See [Set up the GitHub App](github-app.md) for full details, required permissions, and manual registration.
 
 ### 4. Prepare the repository (1-click)
@@ -177,32 +211,6 @@ Enable **Settings → General → Features → Discussions**, or run
 
     Create a branch ruleset (Rules → Rulesets) that requires pull requests. Use a ruleset rather than a classic branch-protection rule so the Team Renderer App can bypass it.
 
-??? note "Reuse or create the Team Renderer App"
-
-    To reuse an existing renderer, answer **No** to creating a new one. If its
-    App ID is not already configured, enter it when prompted. This is the App ID,
-    not the installation ID; find it on the App's settings page or with
-    `gh api apps/RENDERER_SLUG --jq .id`. If its installation already covers your
-    repo, leave the installation ID blank. If the
-    installation covers only selected repos and yours isn't included, enter the
-    **installation ID** from the renderer's **Configure** URL (not the App ID).
-    The installer asks before granting that installation access to the named repo.
-    If you decline, it warns that team updates may fail and asks whether to continue.
-    If your account can't grant access, ask the installation owner to add the repo.
-    If the App exists but isn't installed on the account yet, install the existing App
-    through GitHub instead. Separately, make sure the repo can access the
-    `TEAM_RENDER_APP_ID` and `TEAM_RENDER_APP_PRIVATE_KEY` Actions secrets.
-
-    To create a new renderer instead:
-
-    ```bash
-    sciencehands github-app create --renderer --repo OWNER/REPO
-    ```
-
-    Click **Create GitHub App** and **Install** when prompted. See
-    [The Team Renderer App](github-app.md#the-team-renderer-app) and
-    [Ruleset bypass automation](github-app.md#ruleset-bypass-automation) if you need to reuse an
-    existing renderer App or configure secrets/bypass rules by hand.
 
 ### 5. Interactively configure local runtime environment and check
 

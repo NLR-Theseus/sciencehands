@@ -222,6 +222,8 @@ is allowed to bypass the branch's pull-request rule, so the agents' App stays ga
 only **Contents: write**, **Discussions: write** and **Metadata: read**, and it is used only
 inside GitHub Actions. Team management requires it.
 
+If your organization already has a Team Renderer App, skip creation and [re-use it](#reusing-an-existing-renderer-app).
+
 ### Creating the renderer App
 
 Run this once when setting up team management (required when
@@ -278,49 +280,19 @@ Classic branch-protection rules have no App bypass list on personal accounts;
 use a ruleset instead. For **org-level rulesets**, add the App to the bypass in
 the organization's ruleset settings once so every repo inherits it.
 
-### Adding an existing renderer App
+### Reusing an existing renderer App
 
-If your organization already has a Team Renderer App, configure and reuse it instead of
-running `sciencehands github-app create --renderer` (which creates a new App). Get its App ID
-from whoever manages it (it is on the App's **General** settings page). Steps 2 to 4 are
-already done for repositories your organization has set up before.
+If you joined your team's ScienceHands App with
+`sciencehands github-app join`, the shared settings may already include the renderer ID. Confirm the resolved value with `sciencehands config show`.
+Otherwise, get its App ID from whoever manages it (it is on the App's **General** settings page). 
 
-1. Add its ID to the daemon's **host settings** file, usually
+
+Add its ID to the daemon's **host settings** file, usually
    `~/.config/sciencehands/.env`:
 
    ```env
    SCIENCEHANDS_TEAM_RENDER_APP_ID='<renderer App ID>'
    ```
-
-   Do not put this in `secrets.env`. If you join your team's ScienceHands App with
-   `sciencehands github-app join`, the shared settings may already include the renderer ID;
-   otherwise add it yourself. Confirm the resolved value with `sciencehands config show`.
-
-2. If the renderer App is not already installed on the required repositories, ask an organization owner to install the existing renderer App on each repository that uses team management. In the App's **Install App** settings, select those repositories.
-
-3. Ensure the renderer credentials are available to each repository's
-   `render_team.yaml` workflow as Actions secrets:
-   - `TEAM_RENDER_APP_ID` with the renderer App ID
-   - `TEAM_RENDER_APP_PRIVATE_KEY` with the App's private key PEM
-
-   These can be organization secrets shared with the relevant repositories or repository
-   secrets. For example, to set selected-repository organization secrets:
-
-   ```bash
-   gh secret set TEAM_RENDER_APP_ID --org YOUR_ORG --visibility selected --repos REPO --body <renderer App ID>
-   gh secret set TEAM_RENDER_APP_PRIVATE_KEY --org YOUR_ORG --visibility selected --repos REPO < /path/to/renderer-private-key.pem
-   ```
-
-   Replace `REPO` with the repository name. If no one has the existing PEM, an authorized
-   App manager must generate a new private key in the App's **General → Private keys** settings
-   and update the secret. Never put this key in the daemon settings or `secrets.env`.
-
-4. Ensure the App is in the PR-required ruleset's bypass list with **Always allow**. See
-   [ruleset bypass automation](#ruleset-bypass-automation) for the manual steps.
-
-The local `SCIENCEHANDS_TEAM_RENDER_APP_ID` setting is used by the daemon; the two Actions
-secrets are used by the workflow. `sciencehands doctor --repo OWNER/REPO` does not verify
-those workflow secrets.
 
 ## Help a teammate onto a new repository
 

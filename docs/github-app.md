@@ -216,18 +216,17 @@ If the browser flow is not an option, for example on a machine without a browser
 
 ## The Team Renderer App
 
-Team management's workflow commits generated roster files back to the default branch and
+The ScienceHands team management workflow commits generated roster files back to the default branch and
 keeps the pinned team discussion up to date. It does both as a second, dedicated App, which
-is allowed to bypass the branch's pull-request rule, so the agents' App stays gated. It needs
+is allowed to bypass the branch's pull-request rule, so the main ScienceHands GitHub App stays gated. It needs
 only **Contents: write**, **Discussions: write** and **Metadata: read**, and it is used only
-inside GitHub Actions. Team management requires it.
+inside GitHub Actions.
 
 If your organization already has a Team Renderer App, skip creation and [re-use it](#reusing-an-existing-renderer-app).
 
 ### Creating the renderer App
 
-Run this once when setting up team management (required when
-`enable_team_management` is on):
+Run this once when setting up:
 
 ```bash
 sciencehands github-app create --renderer --repo OWNER/REPO
@@ -335,8 +334,8 @@ Replace `YOUR_ORG` and `REPO` below.
     gh api -X PUT orgs/YOUR_ORG/actions/secrets/TEAM_RENDER_APP_PRIVATE_KEY/repositories/$REPO_ID
     ```
 
-    If neither is an organization secret, set them as repository secrets
-    ([Adding an existing renderer App](#adding-an-existing-renderer-app), step 3).
+    If neither is an organization secret, set them as repository secrets using the commands
+    in [Creating the renderer App](#creating-the-renderer-app).
 
 4. **A pull-request ruleset with the renderer on its bypass list.** A new repository has
    none:

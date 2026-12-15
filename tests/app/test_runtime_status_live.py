@@ -36,7 +36,7 @@ from openhands.sdk.conversation.exceptions import ConversationRunError
 from openhands.sdk.context.condenser.llm_summarizing_condenser import (
     LLMSummarizingCondenser,
 )
-from openhands.workspace import DockerWorkspace
+from sciencehands.app.loopback_workspace import LoopbackDockerWorkspace as DockerWorkspace
 
 from sciencehands.app.base_runner import _ConversationRunner
 from sciencehands.common import detect_platform

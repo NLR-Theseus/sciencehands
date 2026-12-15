@@ -18,7 +18,7 @@ import requests
 from openhands.sdk import LLM, Agent, Conversation, RemoteConversation
 from openhands.sdk.context.condenser import LLMSummarizingCondenser
 from openhands.sdk.conversation.exceptions import ConversationRunError
-from openhands.workspace import DockerWorkspace
+from sciencehands.app.loopback_workspace import LoopbackDockerWorkspace as DockerWorkspace
 from pydantic import SecretStr
 
 from sciencehands.app import conversation_state, recovery_notifications

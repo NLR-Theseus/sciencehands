@@ -1674,13 +1674,13 @@ def _wait_for_control(repo: str, issue_number: Optional[int], session_id: Option
 
 @contextmanager
 def _controlled_workspace(repo: str, issue_number: Optional[int], workspace_dir: str, **kwargs):
-    from openhands.workspace import DockerWorkspace
+    from sciencehands.app.loopback_workspace import LoopbackDockerWorkspace
 
     session_id = Path(workspace_dir).name
     while True:
         _wait_for_control(repo, issue_number, session_id)
         with ExitStack() as cleanup:
-            workspace = cleanup.enter_context(DockerWorkspace(**kwargs))
+            workspace = cleanup.enter_context(LoopbackDockerWorkspace(**kwargs))
             container_id = getattr(workspace, "_container_id", None)
             if not container_id:
                 raise RuntimeError("Agent workspace did not provide a container ID")

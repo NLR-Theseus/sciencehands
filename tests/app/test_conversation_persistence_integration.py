@@ -30,7 +30,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
 def run_test(server_image: str, port: int, ws: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from openhands.sdk import LLM, Agent, Conversation, RemoteConversation
-    from openhands.workspace import DockerWorkspace
+    from sciencehands.app.loopback_workspace import LoopbackDockerWorkspace as DockerWorkspace
     from pydantic import SecretStr
 
     from sciencehands.agents import ScienceHandsAgent

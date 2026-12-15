@@ -26,7 +26,7 @@ def test_docker_workspace_creation_and_lifetime_do_not_hold_lifecycle_lock(
         def __exit__(self, *_args):
             return None
 
-    monkeypatch.setattr("openhands.workspace.DockerWorkspace", FakeDockerWorkspace)
+    monkeypatch.setattr("sciencehands.app.loopback_workspace.LoopbackDockerWorkspace", FakeDockerWorkspace)
 
     with _controlled_workspace(repo, None, str(workspace_dir), server_image="test") as workspace:
         assert workspace._container_id == "container-id"

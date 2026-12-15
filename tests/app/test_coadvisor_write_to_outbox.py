@@ -174,7 +174,7 @@ def run_test(
 ) -> None:
     """Run the E2E test."""
     from openhands.sdk import LLM, Conversation, RemoteConversation
-    from openhands.workspace import DockerWorkspace
+    from sciencehands.app.loopback_workspace import LoopbackDockerWorkspace as DockerWorkspace
     from pydantic import SecretStr
 
     gh_token = os.environ.get("GH_TOKEN", "")

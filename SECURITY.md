@@ -2,14 +2,13 @@
 
 ## Supported Versions
 
-ScienceHands has no tagged release yet. Until `v0.1.0` is tagged, only the
-current `main` branch receives fixes.
+Fixes go to `main` and the latest 0.1.x release.
 
 | Version | Supported |
 |---|---|
-| `main` (unreleased) | ✅ Current development branch |
-| 0.1.x | ⏳ Supported once tagged |
-| < 0.1.0 | ❌ No releases exist before 0.1.0 |
+| `main` | ✅ Current development branch |
+| 0.1.x | ✅ Latest release |
+| Pre-releases (`0.1.0-alpha`) | ❌ Upgrade to 0.1.x |
 
 ## Reporting a Vulnerability
 

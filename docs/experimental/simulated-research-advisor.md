@@ -80,8 +80,8 @@ export HUMAN_ADVISOR_GH_TOKEN=ghp_your_advisor_token
 
 `base_runner.py` injects this token into the runner, Docker container (`git`
 and `gh`), and the advisor's MCP server (which preserves it over the shared
-`secrets.env`). On a public repo, add the advisor's GitHub account as a
-collaborator so it passes `SCIENCEHANDS_TRIGGER_MIN_ASSOCIATION`.
+`secrets.env`). On a public repo, give the advisor's GitHub account write
+access so it passes `SCIENCEHANDS_TRIGGER_MIN_ASSOCIATION`.
 
 ### Tools
 

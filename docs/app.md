@@ -298,16 +298,26 @@ See [Token usage and cost tracking](app-internals.md#token-usage-and-cost-tracki
 
 ## Who can trigger ScienceHands?
 
-ScienceHands acts only on posts from people whose relationship to the repo is at
-least `SCIENCEHANDS_TRIGGER_MIN_ASSOCIATION`:
+ScienceHands acts only on posts from the people that
+`SCIENCEHANDS_TRIGGER_MIN_ASSOCIATION` allows:
 
 | Value | Who |
 |---|---|
 | `OWNER` | The repository owner. |
-| `MEMBER` | Members of the organization that owns the repo. |
-| `COLLABORATOR` | People given access to the repo. |
-| `CONTRIBUTOR` (default) | People with a merged commit or PR in the repo. |
+| `MEMBER` | Members of the organization that owns the repo who have write access to it. |
+| `COLLABORATOR` | People with write access to the repo. |
+| `CONTRIBUTOR` (default) | People with write access, or with a merged commit or PR in the repo. |
 | `NONE` | Anyone. |
+
+Write access counts however it was granted: as a collaborator, through a team,
+or through the organization's base permission. An organization member with write
+access doesn't need to be added as a collaborator. People with read access only
+can't trigger agents, unless they have a merged commit or PR and the minimum is
+`CONTRIBUTOR`.
+
+With `MEMBER`, members whose organization membership is private can't trigger
+agents, because ScienceHands can't confirm their membership. Use `COLLABORATOR`
+to let them in by their write access.
 
 On a public repo the minimum is always at least `COLLABORATOR`. To change it:
 
@@ -376,7 +386,7 @@ often configured:
 | `SCIENCEHANDS_AGENT_SERVER_IMAGE` | Override the pre-built agent-server Docker image. |
 | `SCIENCEHANDS_AGENT_SERVER_PORT` | Base port for runner workspace servers (integer 1–64487). |
 | `SCIENCEHANDS_RUN_ROOT` | Root directory for session workspaces, registry, and poller state (default `~/.sciencehands_runs`). |
-| `SCIENCEHANDS_TRIGGER_MIN_ASSOCIATION` | Minimum author association allowed to trigger agents (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`). |
+| `SCIENCEHANDS_TRIGGER_MIN_ASSOCIATION` | Who can trigger agents (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`); see [Who can trigger ScienceHands?](#who-can-trigger-sciencehands). |
 | `SCIENCEHANDS_TRIGGER_RATE_LIMIT` | Max triggers per GitHub user per 60 seconds (default `5`; `0` disables). |
 | `SCIENCEHANDS_RUNTIME_STATUS` | Enable/disable transient `<runtime_status>` headroom notices (default `true`; see [Runtime budget awareness](app-internals.md#runtime-budget-awareness)). |
 | `SCIENCEHANDS_RUN_TIMEOUT_SECONDS` | Host wait timeout per agent run in seconds, or `inf` (default `9000`). |

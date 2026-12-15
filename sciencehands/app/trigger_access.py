@@ -1,15 +1,23 @@
-"""Who may trigger agents: a minimum GitHub ``author_association``.
+"""Who may trigger agents: write access, or a looser opt-in.
 
 GitHub tags every issue, PR, comment and discussion post with the author's
-relationship to the repo (``author_association``). A polled trigger is accepted
-only when that relationship is at least ``SCIENCEHANDS_TRIGGER_MIN_ASSOCIATION``
-(default ``CONTRIBUTOR``). On a public repo the minimum is never looser than
-``COLLABORATOR``, since anyone can post there.
+relationship to the repo (``author_association``). The minimum is
+``SCIENCEHANDS_TRIGGER_MIN_ASSOCIATION`` (default ``CONTRIBUTOR``); on a public
+repo it is never looser than ``COLLABORATOR``, since anyone can post there.
 
-GitHub can under-report: an org member whose membership is private may show as
-``CONTRIBUTOR`` or ``NONE``. So when ``COLLABORATOR`` would be enough, a weaker
-association is checked once more with the collaborators API, and a user with
-access counts as ``COLLABORATOR``.
+- ``NONE``: anyone.
+- ``CONTRIBUTOR``: people with a merged commit or PR, or with write access.
+- ``COLLABORATOR``: people with write access to the repo.
+- ``MEMBER``: organization members with write access.
+- ``OWNER``: the repository owner.
+
+Write access is read from the collaborator permission API, which counts every
+grant: direct, team, the organization's base permission and enterprise. So an
+org member with write access need not be added as a collaborator, and a
+collaborator or member with read access only cannot trigger agents.
+``author_association`` alone can't show this: it does not say what access a
+collaborator has, and a member whose membership is private may show as
+``CONTRIBUTOR`` or ``NONE``.
 
 Label triggers fire only when an issue or PR is created with the label, and
 only people with triage access can set labels (or an issue template, which then
@@ -44,15 +52,19 @@ ASSOCIATIONS = (
 PUBLIC_REPO_MINIMUM = "COLLABORATOR"
 NOTICE_INTERVAL = 3600.0
 CACHE_SECONDS = 600.0
+#: A failed permission lookup is retried sooner than a definite answer.
+ERROR_CACHE_SECONDS = 60.0
+#: Legacy permission values from the permission API (maintain reports as write).
+WRITE_PERMISSIONS = {"admin", "write"}
 MENTION_KINDS = {"mention_comment", "discussion_comment"}
 #: Polled triggers with no GitHub author. Pushing a tag already needs write access.
 UNAUTHORED_KINDS = {"tag_created"}
 
 _WHO = {
     "OWNER": "the repository owner",
-    "MEMBER": "members of the owning organization",
-    "COLLABORATOR": "collaborators and organization members",
-    "CONTRIBUTOR": "people who have contributed to the repository, collaborators and organization members",
+    "MEMBER": "members of the owning organization with write access to this repository",
+    "COLLABORATOR": "people with write access to this repository",
+    "CONTRIBUTOR": "people who have contributed to this repository or have write access to it",
     "NONE": "anyone",
 }
 
@@ -93,7 +105,8 @@ class TriggerAccessPolicy:
         self.configured = configured.upper()
         self._clock = clock
         self._public: Optional[Tuple[bool, float]] = None
-        self._collaborator: Dict[str, Tuple[bool, float]] = {}
+        #: login -> (permission, or None if the lookup failed; checked at).
+        self._permission: Dict[str, Tuple[Optional[str], float]] = {}
         self._notified: Dict[str, float] = {}
 
     def _fresh(self, checked_at: float) -> bool:
@@ -115,30 +128,44 @@ class TriggerAccessPolicy:
     def minimum(self, gh: Any) -> str:
         return effective_minimum(self.configured, self.is_public(gh))
 
-    def _is_collaborator(self, gh: Any, login: str) -> bool:
-        cached = self._collaborator.get(login)
-        if cached is not None and self._fresh(cached[1]):
-            return cached[0]
+    def permission(self, gh: Any, login: str) -> Optional[str]:
+        """The author's legacy permission (admin, write, read, none); None if unknown."""
+        cached = self._permission.get(login.lower())
+        if cached is not None:
+            ttl = CACHE_SECONDS if cached[0] is not None else ERROR_CACHE_SECONDS
+            if self._clock() - cached[1] < ttl:
+                return cached[0]
+        found: Optional[str] = None
         try:
-            status = gh.get_raw(f"/repos/{self.repo}/collaborators/{login}").status_code
-        except RequestException as exc:
-            logger.warning("collaborator check for %s failed: %s", login, exc)
-            status = None
-        if status not in (204, 404, None):
-            logger.warning("collaborator check for %s returned HTTP %s", login, status)
-        found = status == 204
-        self._collaborator[login] = (found, self._clock())
+            resp = gh.get_raw(f"/repos/{self.repo}/collaborators/{login}/permission")
+            if resp.status_code == 200:
+                found = str((resp.json() or {}).get("permission") or "none").lower()
+            elif resp.status_code == 404:
+                found = "none"  # no such user, or no access GitHub will tell us about
+            else:
+                logger.warning("permission check for %s returned HTTP %s", login, resp.status_code)
+        except (RequestException, ValueError) as exc:
+            logger.warning("permission check for %s failed: %s", login, exc)
+        self._permission[login.lower()] = (found, self._clock())
         return found
 
+    def _has_write(self, gh: Any, login: str) -> bool:
+        return self.permission(gh, login) in WRITE_PERMISSIONS
+
     def allows(self, gh: Any, trigger: Trigger, minimum: str) -> bool:
-        if rank(trigger.author_association) <= rank(minimum):
+        association = (trigger.author_association or "NONE").upper()
+        if minimum == "NONE" or association == "OWNER":
             return True
-        if rank(minimum) < rank("COLLABORATOR"):
-            return False  # proving collaborator access would not be enough
+        if minimum == "OWNER":
+            return False
+        if minimum == "CONTRIBUTOR" and association == "CONTRIBUTOR":
+            return True  # a merged commit or PR; the documented opt-in
+        if minimum == "MEMBER" and association != "MEMBER":
+            return False  # membership can't be confirmed without the org Members permission
         login = (trigger.actor or "").strip()
         if not login:
             return False  # no author to look up (e.g. a deleted account)
-        return self._is_collaborator(gh, login)
+        return self._has_write(gh, login)
 
     def _should_notify(self, login: str) -> bool:
         now = self._clock()
@@ -171,12 +198,15 @@ class TriggerAccessPolicy:
             if exempt(trig) or self.allows(gh, trig, minimum):
                 kept.append(trig)
                 continue
+            login = (trig.actor or "").strip()
+            cached = self._permission.get(login.lower()) if login else None
+            access = f", {cached[0] or 'unknown'} access" if cached else ""
             print(
                 f"[{_now_iso()}] access: ignored trigger {trig.key} from {trig.actor} "
-                f"({trig.author_association or 'unknown'}; this repo needs {minimum} or above)"
+                f"({trig.author_association or 'unknown'}{access}; this repo needs {minimum})"
             )
             mention = trig.kind in MENTION_KINDS or trig.is_user_mention
-            login = (trig.actor or "").strip().lower()
+            login = login.lower()
             if dry_run or not mention or not login or trig.number is None or not self._should_notify(login):
                 continue
             try:

@@ -19,7 +19,7 @@ Integration tests exercise Docker containers, `tmux` sessions, real GitHub repos
 - **Tools:** `docker` (running daemon), `tmux`, `gh` (authenticated via `gh auth login`), and the project virtualenv (`.venv`).
 - **Submodules:** `git submodule update --init --recursive` (required for `thes_mcp/third_party/odr` and `third_party/sciencehands-awesome-contrib`).
 - **LiteLLM proxy:** running locally (for example on port `4000`, reachable from Docker containers as `http://host.docker.internal:4000/`).
-- **Agent-server image:** either a published tag (e.g. `ghcr.io/nlr-theseus/agent-server-source-theseus:0.1.0-alpha`) or a local build from this checkout:
+- **Agent-server image:** either a published tag (e.g. `ghcr.io/nlr-theseus/agent-server-source-theseus:0.1.0`) or a local build from this checkout:
   ```bash
   AGENT_SERVER_TAG=local-dev bash docker/build.sh
   ```

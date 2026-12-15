@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import subprocess
+import threading
 from typing import Any, List
 
 import pytest
@@ -104,3 +105,37 @@ def test_unreadable_ports_count_as_exposed(monkeypatch):
     )
     with pytest.raises(RuntimeError, match="no such container"):
         lw.published_addresses("cid")
+
+
+def test_overlapping_starts_leave_the_sdk_unpatched(monkeypatch):
+    """A start waiting on the lock must not take the other start's wrapper for the original."""
+    ws, ran, _cleaned = _workspace(monkeypatch, "127.0.0.1:38917\n")
+    sdk_function = sdk_workspace.execute_command
+    first_inside = threading.Event()
+    release_first = threading.Event()
+    calls = {"n": 0}
+
+    def start(self, image: str, context: Any) -> None:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            first_inside.set()
+            assert release_first.wait(5)
+        sdk_workspace.execute_command(["docker", "run", "-p", "1:8000", image])
+        self._container_id = "cid"
+
+    monkeypatch.setattr(sdk_workspace.DockerWorkspace, "_start_container", start)
+    first = threading.Thread(target=ws._start_container, args=("a", None))
+    first.start()
+    assert first_inside.wait(5)
+    second = threading.Thread(target=ws._start_container, args=("b", None))
+    second.start()
+    release_first.set()
+    first.join(5)
+    second.join(5)
+
+    assert sdk_workspace.execute_command is sdk_function
+    runs = [cmd for cmd in ran if cmd[:2] == ["docker", "run"]]
+    assert runs == [
+        ["docker", "run", "-p", "127.0.0.1:1:8000", "a"],
+        ["docker", "run", "-p", "127.0.0.1:1:8000", "b"],
+    ]

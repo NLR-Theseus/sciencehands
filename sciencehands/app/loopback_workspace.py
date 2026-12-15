@@ -82,14 +82,17 @@ class LoopbackDockerWorkspace(DockerWorkspace):
     """``DockerWorkspace`` that publishes the agent server's port on 127.0.0.1 only."""
 
     def _start_container(self, image: str, context: Any) -> None:
-        original = _sdk_workspace.execute_command
-
-        def execute_command(cmd: Any, *args: Any, **kwargs: Any) -> Any:
-            if isinstance(cmd, list):
-                cmd = loopback_publish_args(cmd)
-            return original(cmd, *args, **kwargs)
-
         with _start_lock:
+            # Read the SDK's function under the lock: read before it, an
+            # overlapping start could take the other start's wrapper for the
+            # original and leave it installed.
+            original = _sdk_workspace.execute_command
+
+            def execute_command(cmd: Any, *args: Any, **kwargs: Any) -> Any:
+                if isinstance(cmd, list):
+                    cmd = loopback_publish_args(cmd)
+                return original(cmd, *args, **kwargs)
+
             _sdk_workspace.execute_command = execute_command
             try:
                 super()._start_container(image, context)

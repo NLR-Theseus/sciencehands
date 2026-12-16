@@ -62,4 +62,12 @@ This software was generated using artificial intelligence; see [DISCLAIMER](DISC
 
 ## Acknowledgment
 
-ScienceHands was developed at the National Laboratory of the Rockies (NLR), which is operated by Alliance for Energy Innovation, LLC for the U.S. Department of Energy (DOE).
+This software was developed by the National Laboratory of the Rockies for the U.S.
+Department of Energy (DOE), operated under Contract No. DE-AC36-08GO28308. It was
+also supported in part by the Pacific Northwest National Laboratory, which is operated
+by Battelle Memorial Institute for the U.S. Department of Energy under Contract DEAC05–76RLO1830. 
+This work is supported by the U.S. Department
+of Energy, Office of Science, ASCR under Award Number DE-SC0025425. 
+This work also used resources of the National Energy Research Scientific
+Computing Center (NERSC), a Department of Energy User Facility using NERSC award
+ASCR-ERCAP0038273.

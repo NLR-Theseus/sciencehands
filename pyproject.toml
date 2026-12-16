@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sciencehands"
 version = "0.1.0"
-description = "Sciencehands: An Asynchronous Collaboration Platform for Human-Science Assistant Teams"
+description = "ScienceHands"
 readme = "README.md"
 license = "BSD-3-Clause"
 requires-python = ">=3.12,<3.14"

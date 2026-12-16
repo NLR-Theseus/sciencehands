@@ -1,6 +1,6 @@
 cff-version: 1.2.0
 message: "If you use ScienceHands in your research, please cite it using these metadata."
-title: "ScienceHands: An Asynchronous Collaboration Platform for Human-Science Assistant Teams"
+title: "ScienceHands"
 type: software
 license: BSD-3-Clause
 repository-code: "https://github.com/NLR-Theseus/sciencehands"
@@ -11,7 +11,7 @@ authors:
     email: patrick.emami@nlr.gov
   - family-names: Willard
     given-names: Jared
-    email: Jared.Willard@nlr.gov
+    email: jared.willard@nlr.gov
   - family-names: Lilienthal
     given-names: Derek
     email: derek.lilienthal@pnnl.gov
@@ -24,12 +24,27 @@ authors:
   - family-names: Pathak
     given-names: Rabi
     email: pathar3@rpi.edu
+  - family-names: Somasekharan
+    given-names: Nithin
+    email: somasn@rpi.edu
+  - family-names: Pan
+  - given-names: Shaowu
+    email: pans2@rpi.edu
   - family-names: Eisner
     given-names: Jason
-    email: jeisner1@jh.edu
+    email: jason.eisner@gmail.com
   - family-names: Panapitiya
     given-names: Gihan
     email: gihan.panapitiya@pnnl.gov
   - family-names: Chintalapati
     given-names: Renuka
     email: renuka.chintalapati@pnnl.gov
+  - family-names: Fujimoto
+    given-names: Ted
+    email: ted.fujimoto@pnnl.gov
+  - family-names: Glaws
+    given-names: Andrew
+    email: Andrew.Glaws@nlr.gov
+  - family-names: Nguyen
+    given-names: Truc
+    email: truc.nguyen@nlr.gov

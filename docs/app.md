@@ -309,13 +309,8 @@ ScienceHands acts only on posts from the people that
 | `CONTRIBUTOR` (default) | People with write access, or with a merged commit or PR in the repo. |
 | `NONE` | Anyone. |
 
-Write access counts however it was granted: as a collaborator, through a team,
-or through the organization's base permission. An organization member with write
-access doesn't need to be added as a collaborator. People with read access only
-can't trigger agents, unless they have a merged commit or PR and the minimum is
-`CONTRIBUTOR`.
-
-With `MEMBER`, members whose organization membership is private can't trigger
+An organization member with write
+access doesn't need to be added as a collaborator. Members whose organization membership is private can't trigger
 agents, because ScienceHands can't confirm their membership. Use `COLLABORATOR`
 to let them in by their write access.
 
@@ -328,8 +323,6 @@ sciencehands config set SCIENCEHANDS_TRIGGER_MIN_ASSOCIATION COLLABORATOR
 When someone below the minimum explicitly mentions the bot, the daemon can
 reply explaining who may trigger it. It sends at most one such notice per
 login per hour; it does not reply to a denied label-only trigger.
-If you run a simulated research advisor on a public repo,
-add its account as a collaborator.
 
 **Rate limit per user:**
 

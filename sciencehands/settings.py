@@ -320,9 +320,10 @@ SETTINGS: Tuple[Setting, ...] = (
     ),
     Setting(
         "SCIENCEHANDS_TRIGGER_MIN_ASSOCIATION", "Daemon",
-        "Least-trusted GitHub role whose posts can trigger agents, by the post's "
-        "author_association: OWNER, MEMBER, COLLABORATOR, CONTRIBUTOR (has a merged "
-        "commit or PR), or NONE (anyone). On a public repo anything looser than "
+        "Who can trigger agents: OWNER (the repo owner), MEMBER (org members with "
+        "write access), COLLABORATOR (anyone with write access, including org members "
+        "who get it from the organization or a team), CONTRIBUTOR (write access or a "
+        "merged commit or PR), or NONE (anyone). On a public repo anything looser than "
         "COLLABORATOR counts as COLLABORATOR.",
         default="CONTRIBUTOR",
         choices=("OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE"),

@@ -2778,7 +2778,7 @@ def main() -> int:
             args.repo, settings.choice_env("SCIENCEHANDS_TRIGGER_MIN_ASSOCIATION"),
         )
         print(
-            f"  Who can trigger agents: {access_policy.minimum(gh)} or above"
+            f"  Who can trigger agents: {access_policy.minimum(gh)}"
             + (" (public repo: at least COLLABORATOR)" if access_policy.is_public(gh) else "")
         )
     print(

@@ -305,7 +305,7 @@ ScienceHands acts only on posts from the people that
 |---|---|
 | `OWNER` | The repository owner. |
 | `MEMBER` | Members of the organization that owns the repo who have write access to it. |
-| `COLLABORATOR` | People with write access to the repo. |
+| `COLLABORATOR` | People with effective write access to the repo. |
 | `CONTRIBUTOR` (default) | People with write access, or with a merged commit or PR in the repo. |
 | `NONE` | Anyone. |
 

@@ -15,11 +15,6 @@ python3 scripts/rollover_team_discussion.py \
   --confirm-paused
 ```
 
-python3 scripts/rollover_team_discussion.py \
-  https://github.com/NLR-Theseus/sciencehands-analysis/discussions/314 \
-  --run-root /mnt/data/theseus/.sciencehands/.sciencehands-analysis \
-  --confirm-paused
-
 The script holds the state file's daemon owner lock and saves private backups
 and a rollover journal in the run root. If interrupted or a GitHub operation
 fails, keep writers stopped and rerun the same command to continue. Changes
@@ -32,34 +27,6 @@ Restart the hard-stopped agents and daemon; agents clone the default branch
 on restart. Then re-enable the renderer workflow. Old links continue to point
 to the old discussion; the new discussion has a different URL. Existing replies
 stay only on the old thread and in the backup.
-
-### Archiving comments in place
-
-Use the authenticated `gh` CLI and
-[`scripts/archive_team_discussion.py`](scripts/archive_team_discussion.py) to
-download the discussion body and every comment/reply as a timestamped JSON file
-in an existing ScienceHands run root:
-
-```bash
-python3 scripts/archive_team_discussion.py \
-  https://github.com/OWNER/REPO/discussions/123 \
-  --run-root /path/to/run-root
-```
-
-Pause ScienceHands and other discussion writers, then add `--delete` to take a
-fresh backup and **irreversibly delete** all comments and replies except the
-top-level cost tracker and heartbeat anchor. Replies under those two anchors
-are deleted too. The anchors are identified by ScienceHands' body markers,
-not GitHub pin status; both must be uniquely present. The discussion itself is
-not deleted or unpinned.
-
-Deletion starts only after the backup has been flushed to disk and read back.
-The script stops on API errors, missing delete permissions, or detected changes;
-a partial deletion is possible, and its original backup is retained. Pause
-writers because GitHub cannot make backup/deletion atomic. Backups contain
-comment text, authors, timestamps, IDs, URLs, and basic moderation metadata;
-attachments are links only, not downloaded files. Keep these private JSON
-backups safe. No reactions or edit history are archived.
 
 """
 

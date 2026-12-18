@@ -8,7 +8,6 @@ from unittest.mock import Mock
 
 import pytest
 
-from scripts import archive_team_discussion as archive
 from scripts import rollover_team_discussion as rollover
 
 
@@ -23,6 +22,67 @@ def comment(node_id, body, replies=None):
     }
 
 
+def test_snapshot_paginates_comments_and_replies(monkeypatch):
+    def page(nodes, cursor=None):
+        return {
+            "nodes": nodes,
+            "pageInfo": {"hasNextPage": cursor is not None, "endCursor": cursor},
+        }
+
+    responses = iter([
+        {"repository": {"discussion": {"id": "discussion", "number": 123}}},
+        {"node": {"comments": page([comment("first", "one")], "comments-page-2")}},
+        {"node": {"comments": page([comment("second", "two")])}},
+        {"node": {"replies": page([comment("reply-1", "one")], "replies-page-2")}},
+        {"node": {"replies": page([comment("reply-2", "two")])}},
+        {"node": {"replies": page([])}},
+    ])
+    api = Mock(side_effect=lambda *a, **kw: next(responses))
+    monkeypatch.setattr(rollover, "graphql", api)
+
+    result = rollover.snapshot("OWNER", "REPO", 123)
+
+    assert [c["id"] for c in result["comments"]] == ["first", "second"]
+    assert [c["id"] for c in result["comments"][0]["replies"]] == ["reply-1", "reply-2"]
+    assert api.call_args_list[2].kwargs == {"id": "discussion", "after": "comments-page-2"}
+    assert api.call_args_list[4].kwargs == {"id": "first", "after": "replies-page-2"}
+
+
+def test_repeated_pagination_cursor_is_rejected(monkeypatch):
+    api = Mock(return_value={
+        "node": {"replies": {
+            "nodes": [],
+            "pageInfo": {"hasNextPage": True, "endCursor": "same"},
+        }},
+    })
+    monkeypatch.setattr(rollover, "graphql", api)
+    with pytest.raises(RuntimeError, match="pagination cursor"):
+        rollover.fetch_connection("id", "replies")
+    assert api.call_count == 2
+
+
+def test_graphql_rejects_partial_data_errors(monkeypatch):
+    monkeypatch.setattr(
+        rollover.subprocess, "run",
+        Mock(return_value=subprocess.CompletedProcess(
+            [], 0, stdout=json.dumps({"data": {"node": None}, "errors": ["denied"]}),
+        )),
+    )
+    with pytest.raises(RuntimeError, match="denied"):
+        rollover.graphql("query { node { id } }")
+
+
+@pytest.mark.parametrize("bodies", [
+    [rollover.HEARTBEAT_MARKER],
+    [rollover.COST_MARKER, rollover.COST_MARKER, rollover.HEARTBEAT_MARKER],
+    [rollover.COST_MARKER + rollover.HEARTBEAT_MARKER],
+])
+def test_find_anchors_rejects_missing_duplicate_or_combined(bodies):
+    discussion = {"comments": [comment(str(i), body) for i, body in enumerate(bodies)]}
+    with pytest.raises(RuntimeError, match="exactly one"):
+        rollover.find_anchors(discussion)
+
+
 class FakeGitHub:
     def __init__(self):
         self.old = {
@@ -30,8 +90,8 @@ class FakeGitHub:
             "body": "Original plan", "category": {"id": "category"},
             "viewerCanUpdate": True,
             "comments": [
-                comment("cost", archive.COST_MARKER + "\ncost"),
-                comment("heartbeat", archive.HEARTBEAT_MARKER, [
+                comment("cost", rollover.COST_MARKER + "\ncost"),
+                comment("heartbeat", rollover.HEARTBEAT_MARKER, [
                     comment("reply", "history"),
                 ]),
                 comment("other", "old message"),
@@ -109,9 +169,9 @@ def setup(monkeypatch, tmp_path):
     monkeypatch.setattr(rollover, "set_title", fake.set_title)
     monkeypatch.setattr(rollover, "renderer_state", fake.renderer_state)
     monkeypatch.setattr(rollover, "api", fake.api)
-    monkeypatch.setattr(archive, "snapshot", fake.snapshot)
-    monkeypatch.setattr(archive, "fetch_connection", fake.fetch)
-    monkeypatch.setattr(archive, "graphql", fake.graphql)
+    monkeypatch.setattr(rollover, "snapshot", fake.snapshot)
+    monkeypatch.setattr(rollover, "fetch_connection", fake.fetch)
+    monkeypatch.setattr(rollover, "graphql", fake.graphql)
     state_path = tmp_path / "daemon-state.json"
     state_path.write_text(json.dumps({
         "repo": "OWNER/REPO", "daemon_role": "coadvisor",
@@ -135,6 +195,7 @@ def test_rollover_preserves_history_and_updates_both_states(setup):
 
     backups = list(root.glob("discussion-archive-*.json"))
     assert len(backups) == 1
+    assert backups[0].stat().st_mode & 0o777 == 0o600
     assert json.loads(backups[0].read_text())["discussion"] == original
     journal = json.loads((root / "discussion-rollover-OWNER-REPO-123.json").read_text())
     assert journal["complete"] is True
@@ -217,7 +278,7 @@ def test_unexpected_renderer_state_fails_before_remote_changes(setup):
 
 def test_failed_backup_prevents_remote_changes(monkeypatch, setup):
     fake, _, _ = setup
-    monkeypatch.setattr(archive, "write_backup", Mock(side_effect=OSError("disk full")))
+    monkeypatch.setattr(rollover, "write_backup", Mock(side_effect=OSError("disk full")))
     assert run(setup) == 1
     assert len(fake.discussions) == 1
     assert fake.old["title"] == rollover.TITLE

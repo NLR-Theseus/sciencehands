@@ -34,11 +34,14 @@ from __future__ import annotations
 
 import argparse
 import base64
+from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import uuid
 from typing import Any
 from urllib.parse import quote
@@ -47,11 +50,129 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from sciencehands import paths
 from sciencehands.app import file_state
-from scripts import archive_team_discussion as archive
 
 
 TITLE = "Team Roster and Discussion"
 STATE_FILE = ".github/team-discussion.json"
+COST_MARKER = "### \U0001f4b0 ScienceHands cost tracker"
+HEARTBEAT_MARKER = "<!-- sciencehands:heartbeat-anchor -->"
+COMMENT_FIELDS = """
+    id url body createdAt updatedAt author { login }
+    isAnswer isMinimized minimizedReason viewerCanDelete
+"""
+PAGE_INFO = "pageInfo { hasNextPage endCursor }"
+
+
+def graphql(query: str, **variables: Any) -> dict[str, Any]:
+    result = subprocess.run(
+        ["gh", "api", "graphql", "--input", "-"],
+        input=json.dumps({"query": query, "variables": variables}),
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    response = json.loads(result.stdout)
+    if response.get("errors"):
+        raise RuntimeError(f"GitHub GraphQL errors: {response['errors']}")
+    return response["data"]
+
+
+def fetch_connection(node_id: str, field: str) -> list[dict[str, Any]]:
+    node_type = "Discussion" if field == "comments" else "DiscussionComment"
+    query = f"""
+        query($id: ID!, $after: String) {{
+          node(id: $id) {{
+            ... on {node_type} {{
+              {field}(first: 100, after: $after) {{
+                nodes {{ {COMMENT_FIELDS} }}
+                {PAGE_INFO}
+              }}
+            }}
+          }}
+        }}
+    """
+    nodes: list[dict[str, Any]] = []
+    after = None
+    cursors: set[str] = set()
+    while True:
+        connection = graphql(query, id=node_id, after=after)["node"][field]
+        nodes.extend(connection["nodes"])
+        page = connection["pageInfo"]
+        if not page["hasNextPage"]:
+            return nodes
+        after = page["endCursor"]
+        if not after or after in cursors:
+            raise RuntimeError(f"Invalid pagination cursor for {field}")
+        cursors.add(after)
+
+
+def snapshot(owner: str, repo: str, number: int) -> dict[str, Any]:
+    discussion = graphql(
+        """
+        query($owner: String!, $repo: String!, $number: Int!) {
+          repository(owner: $owner, name: $repo) {
+            discussion(number: $number) {
+              id number url title body createdAt updatedAt author { login }
+            }
+          }
+        }
+        """,
+        owner=owner, repo=repo, number=number,
+    )["repository"]["discussion"]
+    if discussion is None:
+        raise RuntimeError("Discussion not found or not accessible")
+    discussion["comments"] = fetch_connection(discussion["id"], "comments")
+    for comment in discussion["comments"]:
+        comment["replies"] = fetch_connection(comment["id"], "replies")
+    return discussion
+
+
+def find_anchors(discussion: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    comments = discussion["comments"]
+    cost = [c for c in comments if c["body"].startswith(COST_MARKER)]
+    heartbeat = [c for c in comments if HEARTBEAT_MARKER in c["body"]]
+    if len(cost) != 1 or len(heartbeat) != 1 or cost[0]["id"] == heartbeat[0]["id"]:
+        raise RuntimeError(
+            "Expected exactly one cost-tracker and one distinct heartbeat anchor."
+        )
+    return cost[0], heartbeat[0]
+
+
+def write_backup(
+    discussion: dict[str, Any], run_root: Path, owner: str, repo: str
+) -> Path:
+    if not run_root.is_dir():
+        raise ValueError(f"Run root must be an existing directory: {run_root}")
+    timestamp = datetime.now(timezone.utc)
+    prefix = (
+        f"discussion-archive-{owner}-{repo}-{discussion['number']}-"
+        f"{timestamp.strftime('%Y%m%dT%H%M%SZ')}-"
+    )
+    fd, filename = tempfile.mkstemp(prefix=prefix, suffix=".json", dir=run_root)
+    path = Path(filename)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        json.dump(
+            {
+                "schema_version": 1,
+                "archived_at": timestamp.isoformat(),
+                "discussion": discussion,
+            },
+            stream,
+            ensure_ascii=False,
+            indent=2,
+        )
+        stream.write("\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    directory_fd = os.open(run_root, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(directory_fd)
+    finally:
+        os.close(directory_fd)
+    with path.open(encoding="utf-8") as stream:
+        if json.load(stream)["discussion"] != discussion:
+            raise RuntimeError(f"Backup verification failed: {path}")
+    return path
 
 
 def api(method: str, endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -66,7 +187,7 @@ def api(method: str, endpoint: str, payload: dict[str, Any] | None = None) -> di
 
 
 def repository(owner: str, repo: str, number: int) -> dict[str, Any]:
-    data = archive.graphql(
+    data = graphql(
         """
         query($owner: String!, $repo: String!, $number: Int!) {
           repository(owner: $owner, name: $repo) {
@@ -91,7 +212,7 @@ def find_titles(owner: str, repo: str, titles: set[str]) -> list[dict[str, Any]]
     cursors: set[str] = set()
     found = []
     while True:
-        data = archive.graphql(
+        data = graphql(
             """
             query($owner: String!, $repo: String!, $after: String) {
               repository(owner: $owner, name: $repo) {
@@ -151,7 +272,7 @@ def update_renderer(
 
 
 def create_discussion(repo_id: str, category_id: str, title: str, body: str) -> dict[str, Any]:
-    data = archive.graphql(
+    data = graphql(
         """
         mutation($repo: ID!, $category: ID!, $title: String!, $body: String!) {
           createDiscussion(input: {repositoryId: $repo, categoryId: $category,
@@ -166,7 +287,7 @@ def create_discussion(repo_id: str, category_id: str, title: str, body: str) -> 
 
 
 def set_title(discussion_id: str, title: str) -> None:
-    data = archive.graphql(
+    data = graphql(
         """
         mutation($id: ID!, $title: String!) {
           updateDiscussion(input: {discussionId: $id, title: $title}) {
@@ -182,23 +303,23 @@ def set_title(discussion_id: str, title: str) -> None:
 
 
 def ensure_anchors(discussion_id: str, old: dict[str, Any]) -> dict[str, str]:
-    old_cost, old_heartbeat = archive.find_anchors(old)
+    old_cost, old_heartbeat = find_anchors(old)
     bodies = {
         "cost": old_cost["body"],
         "heartbeat": old_heartbeat["body"],
     }
     ids = {}
     for kind, body in bodies.items():
-        comments = archive.fetch_connection(discussion_id, "comments")
+        comments = fetch_connection(discussion_id, "comments")
         matches = [
             c for c in comments
-            if (c["body"].startswith(archive.COST_MARKER) if kind == "cost"
-                else archive.HEARTBEAT_MARKER in c["body"])
+            if (c["body"].startswith(COST_MARKER) if kind == "cost"
+                else HEARTBEAT_MARKER in c["body"])
         ]
         if len(matches) > 1 or (matches and matches[0]["body"] != body):
             raise RuntimeError(f"Replacement has an ambiguous or changed {kind} anchor")
         if not matches:
-            archive.graphql(
+            graphql(
                 """
                 mutation($id: ID!, $body: String!) {
                   addDiscussionComment(input: {discussionId: $id, body: $body}) {
@@ -208,7 +329,7 @@ def ensure_anchors(discussion_id: str, old: dict[str, Any]) -> dict[str, str]:
                 """,
                 id=discussion_id, body=body,
             )
-            comments = archive.fetch_connection(discussion_id, "comments")
+            comments = fetch_connection(discussion_id, "comments")
             matches = [c for c in comments if c["body"] == body]
         if len(matches) != 1:
             raise RuntimeError(f"Could not verify replacement {kind} anchor")
@@ -269,12 +390,12 @@ def rollover(owner: str, repo: str, number: int, root: Path, state_path: Path) -
         renderer, _ = renderer_state(owner, repo, branch)
         if renderer.get("id") != old_remote["id"]:
             raise RuntimeError("Renderer state does not point to the old discussion")
-        old = archive.snapshot(owner, repo, number)
-        old_cost = archive.find_anchors(old)[0]["id"]
+        old = snapshot(owner, repo, number)
+        old_cost = find_anchors(old)[0]["id"]
         state = read_daemon_state(state_path, slug, {None, old_remote["id"]}, {None, old_cost})
-        if archive.snapshot(owner, repo, number) != old:
+        if snapshot(owner, repo, number) != old:
             raise RuntimeError("Old discussion changed during backup; pause writers and retry")
-        backup = archive.write_backup(old, root, owner, repo)
+        backup = write_backup(old, root, owner, repo)
         state_backup = root / f"discussion-rollover-{owner}-{repo}-{number}-daemon-state.json"
         if state_backup.exists():
             if json.loads(state_backup.read_text(encoding="utf-8")) != state:
@@ -308,13 +429,13 @@ def rollover(owner: str, repo: str, number: int, root: Path, state_path: Path) -
         allowed_ids.add(new["id"])
     if any(d["id"] not in allowed_ids and d["title"] == TITLE for d in matches):
         raise RuntimeError("Another discussion has the team title; resolve it before retrying")
-    old_cost = archive.find_anchors(old)[0]["id"]
+    old_cost = find_anchors(old)[0]["id"]
     state = json.loads(state_path.read_text(encoding="utf-8"))
     valid_costs = {None, old_cost}
     if new and state.get("team_discussion_id") == new["id"]:
         cost_comments = [
-            c for c in archive.fetch_connection(new["id"], "comments")
-            if c["body"].startswith(archive.COST_MARKER)
+            c for c in fetch_connection(new["id"], "comments")
+            if c["body"].startswith(COST_MARKER)
         ]
         if len(cost_comments) != 1:
             raise RuntimeError("Cannot verify replacement cost tracker in daemon state")
@@ -338,7 +459,7 @@ def rollover(owner: str, repo: str, number: int, root: Path, state_path: Path) -
         file_state.atomic_write(journal_path, journal, mode=0o600)
         print(f"Replacement created: {new['url']}", flush=True)
 
-    current_old = archive.snapshot(owner, repo, number)
+    current_old = snapshot(owner, repo, number)
     if current_old["body"] != old["body"] or current_old["comments"] != old["comments"]:
         raise RuntimeError("Old discussion changed after backup; pause writers and investigate")
     anchors = ensure_anchors(new["id"], old)

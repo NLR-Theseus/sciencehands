@@ -101,9 +101,13 @@ class FakeGitHub:
         self.renderer = {"id": "old", "number": 123, "url": URL, "extra": "keep"}
         self.fail_after_creation = False
         self.fail_after_anchor = False
+        self.fail_after_old_rename = False
         self.fail_after_closing_comment = False
         self.fail_after_lock = False
         self.fail_renderer = False
+        self.fail_after_renderer = False
+        self.rules = []
+        self.rulesets = {}
 
     def repository(self, owner, repo, number):
         discussion = next(d for d in self.discussions.values() if d["number"] == number)
@@ -129,6 +133,9 @@ class FakeGitHub:
 
     def set_title(self, node_id, title):
         self.discussions[node_id]["title"] = title
+        if node_id == "old" and self.fail_after_old_rename:
+            self.fail_after_old_rename = False
+            raise RuntimeError("response lost after old discussion rename")
 
     def snapshot(self, owner, repo, number):
         return deepcopy(next(d for d in self.discussions.values() if d["number"] == number))
@@ -169,6 +176,12 @@ class FakeGitHub:
         return deepcopy(self.renderer), "sha"
 
     def api(self, method, endpoint, payload=None):
+        if method == "GET":
+            if endpoint.startswith("repos/OWNER/REPO/rules/branches/main?"):
+                page = int(endpoint.rsplit("page=", 1)[-1])
+                return deepcopy(self.rules[(page - 1) * 100:page * 100])
+            if endpoint.startswith("repos/OWNER/REPO/rulesets/"):
+                return deepcopy(self.rulesets[int(endpoint.rsplit("/", 1)[-1])])
         assert method == "PUT"
         assert endpoint == "repos/OWNER/REPO/contents/.github/team-discussion.json"
         assert payload["sha"] == "sha" and payload["branch"] == "main"
@@ -176,6 +189,9 @@ class FakeGitHub:
             self.fail_renderer = False
             raise RuntimeError("branch is protected")
         self.renderer = json.loads(base64.b64decode(payload["content"]))
+        if self.fail_after_renderer:
+            self.fail_after_renderer = False
+            raise RuntimeError("response lost after renderer update")
         return {"commit": {"sha": "commit"}}
 
 
@@ -265,7 +281,10 @@ def test_missing_default_state_refuses_rollover(setup, capsys):
 
 @pytest.mark.parametrize(
     "failure",
-    ["creation", "anchor", "renderer", "closing-comment", "lock"],
+    [
+        "creation", "anchor", "renderer", "renderer-response", "old-rename",
+        "closing-comment", "lock",
+    ],
 )
 def test_retry_recovers_partial_rollover_without_duplicates(setup, failure):
     fake, _, state_path = setup
@@ -277,6 +296,10 @@ def test_retry_recovers_partial_rollover_without_duplicates(setup, failure):
         fake.fail_after_closing_comment = True
     elif failure == "lock":
         fake.fail_after_lock = True
+    elif failure == "renderer-response":
+        fake.fail_after_renderer = True
+    elif failure == "old-rename":
+        fake.fail_after_old_rename = True
     else:
         fake.fail_renderer = True
     assert run(setup) == 1
@@ -292,6 +315,63 @@ def test_retry_recovers_partial_rollover_without_duplicates(setup, failure):
     ]) == 1
     assert fake.old["isLocked"] is True
     assert fake.renderer["id"] == json.loads(state_path.read_text())["team_discussion_id"] == "new"
+
+
+@pytest.mark.parametrize("bypass", ["never", "pull_requests_only", None])
+def test_ruleset_without_direct_bypass_blocks_before_github_changes(setup, capsys, bypass):
+    fake, _, state_path = setup
+    fake.rules = [{"type": "pull_request", "ruleset_id": 42}]
+    fake.rulesets = {42: {"name": "Require PRs", "current_user_can_bypass": bypass}}
+
+    assert run(setup) == 1
+    assert "Do not re-enable the renderer" in capsys.readouterr().err
+    assert list(fake.discussions) == ["old"]
+    assert fake.old["title"] == rollover.TITLE
+    assert fake.renderer["id"] == json.loads(state_path.read_text())["team_discussion_id"] == "old"
+
+
+def test_direct_ruleset_bypass_allows_rollover(setup):
+    fake, _, _ = setup
+    fake.rules = [{"type": "pull_request", "ruleset_id": 42}]
+    fake.rulesets = {42: {"name": "Require PRs", "current_user_can_bypass": "always"}}
+    assert run(setup) == 0
+
+
+def test_ruleset_preflight_checks_all_pages_and_fails_closed(setup):
+    fake, _, _ = setup
+    fake.rules = (
+        [{"type": "non_fast_forward", "ruleset_id": 1}] * 100
+        + [{"type": "pull_request", "ruleset_id": 42}]
+    )
+    fake.rulesets = {42: {"current_user_can_bypass": "never"}}
+    assert run(setup) == 1
+    assert list(fake.discussions) == ["old"]
+
+
+def test_retry_accepts_renderer_state_merged_by_pr(setup):
+    fake, root, _ = setup
+    fake.fail_renderer = True
+    assert run(setup) == 1
+    journal = json.loads((root / "discussion-rollover-OWNER-REPO-123.json").read_text())
+    fake.old["title"] = "Team Roster and Discussion (archived #123)"
+    fake.discussions["new"]["title"] = rollover.TITLE
+    fake.rules = [{"type": "pull_request", "ruleset_id": 42}]
+    fake.rulesets = {42: {"current_user_can_bypass": "never"}}
+    assert run(setup) == 1
+    fake.renderer.update(journal["new"])
+    assert run(setup) == 0
+    assert fake.old["isLocked"]
+
+
+def test_renderer_write_failure_does_not_rename_discussions(setup, capsys):
+    fake, _, _ = setup
+    fake.fail_renderer = True
+    assert run(setup) == 1
+    assert fake.old["title"] == rollover.TITLE
+    assert fake.discussions["new"]["title"].startswith(f"{rollover.TITLE} (rollover ")
+    assert fake.renderer["id"] == "old"
+    assert "Do not re-enable the renderer" in capsys.readouterr().err
+    assert run(setup) == 0
 
 
 def test_changed_old_discussion_blocks_retry(setup):

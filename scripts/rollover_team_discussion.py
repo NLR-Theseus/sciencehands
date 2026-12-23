@@ -4,9 +4,11 @@
 Stop the coadvisor daemon and running agents, disable the team renderer workflow,
 and pause other discussion writers before starting. Use an authenticated `gh`
 with Discussions write and Contents write permissions, including permission to
-push directly to the default branch. By default, the coadvisor state file is
-read from the standard per-repository location under --run-root. Use --state
-when the daemon uses a different path (via its --state option or STATE_PATH):
+push directly to the default branch and bypass its applicable blocking rulesets.
+The ruleset preflight does not guarantee that the state write will succeed:
+other protections may also reject it. By default, the coadvisor state file is
+read from the standard per-repository location under --run-root. Use --state when
+the daemon uses a different path (via its --state option or STATE_PATH):
 
 ```bash
 python3 scripts/rollover_team_discussion.py \
@@ -19,8 +21,12 @@ The script holds the state file's daemon owner lock and saves private backups
 and a rollover journal in the run root. If interrupted or a GitHub operation
 fails, keep writers stopped and rerun the same command to continue. Changes
 already made on GitHub are not automatically rolled back; inspect the error
-before retrying. The script refuses conflicting titles, state or changed old
-comments. GitHub operations are not atomic, so other writers must remain paused.
+before retrying. Do not re-enable the renderer until the rollover succeeds. If
+direct pushes are prohibited, an authorized operator can merge a PR updating
+the renderer state to the replacement's id, number and url from the journal,
+then rerun the script. Preserve the other state fields. The script refuses
+conflicting titles, state or changed old comments. GitHub operations are not
+atomic, so other writers must remain paused.
 
 After it succeeds, manually unpin the old discussion and pin the replacement.
 The old discussion gets a closing comment linking to the replacement and is
@@ -176,7 +182,7 @@ def write_backup(
     return path
 
 
-def api(method: str, endpoint: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+def api(method: str, endpoint: str, payload: dict[str, Any] | None = None) -> Any:
     args = ["gh", "api", "--hostname", "github.com", "--method", method, endpoint]
     if payload is not None:
         args.extend(["--input", "-"])
@@ -247,6 +253,45 @@ def renderer_state(owner: str, repo: str, branch: str) -> tuple[dict[str, Any], 
     if not isinstance(state, dict):
         raise RuntimeError("Renderer state is not a JSON object")
     return state, result["sha"]
+
+
+def check_renderer_rulesets(owner: str, repo: str, branch: str) -> None:
+    blocking_rules = {
+        "update", "pull_request", "merge_queue", "required_status_checks",
+        "required_deployments", "workflows",
+    }
+    ruleset_ids: set[int] = set()
+    page = 1
+    while True:
+        rules = api(
+            "GET",
+            f"repos/{owner}/{repo}/rules/branches/{quote(branch, safe='')}"
+            f"?per_page=100&page={page}",
+        )
+        if not isinstance(rules, list):
+            raise RuntimeError("Could not verify default-branch rules")
+        for rule in rules:
+            if not isinstance(rule, dict) or not isinstance(rule.get("type"), str):
+                raise RuntimeError("Invalid default-branch rule response")
+            if rule["type"] in blocking_rules:
+                ruleset_id = rule.get("ruleset_id")
+                if not isinstance(ruleset_id, int) or isinstance(ruleset_id, bool):
+                    raise RuntimeError("Could not identify a blocking branch ruleset")
+                ruleset_ids.add(ruleset_id)
+        if len(rules) < 100:
+            break
+        page += 1
+
+    for ruleset_id in sorted(ruleset_ids):
+        ruleset = api("GET", f"repos/{owner}/{repo}/rulesets/{ruleset_id}")
+        if not isinstance(ruleset, dict) or ruleset.get("current_user_can_bypass") not in (
+            "always", "exempt",
+        ):
+            raise RuntimeError(
+                f"Cannot verify direct bypass of blocking ruleset #{ruleset_id} "
+                f"on {branch}. Use an authorized gh identity or merge a PR "
+                "updating the renderer state once a replacement exists."
+            )
 
 
 def update_renderer(
@@ -504,6 +549,8 @@ def rollover(owner: str, repo: str, number: int, root: Path, state_path: Path) -
     renderer, _ = renderer_state(owner, repo, branch)
     if renderer.get("id") not in allowed_ids:
         raise RuntimeError("Renderer state points to an unexpected discussion")
+    if not new or any(renderer.get(key) != new[key] for key in ("id", "number", "url")):
+        check_renderer_rulesets(owner, repo, branch)
     if not new:
         candidates = [d for d in matches if d["title"] == pending_title and marker in d["body"]]
         if len(candidates) > 1:
@@ -536,18 +583,18 @@ def rollover(owner: str, repo: str, number: int, root: Path, state_path: Path) -
             or original_comments != old["comments"]):
         raise RuntimeError("Old discussion changed after backup; pause writers and investigate")
     anchors = ensure_anchors(new["id"], old)
-    if old_remote["title"] == TITLE:
-        set_title(old_remote["id"], archived_title)
-    elif old_remote["title"] != archived_title:
+    if old_remote["title"] not in (TITLE, archived_title):
         raise RuntimeError("Old discussion title changed unexpectedly")
     new_remote = repository(owner, repo, new["number"])["discussion"]
     if new_remote["id"] != new["id"]:
         raise RuntimeError("Replacement discussion ID changed unexpectedly")
-    if new_remote["title"] == pending_title:
-        set_title(new["id"], TITLE)
-    elif new_remote["title"] != TITLE:
+    if new_remote["title"] not in (pending_title, TITLE):
         raise RuntimeError("Replacement discussion title changed unexpectedly")
     update_renderer(owner, repo, branch, old_remote["id"], new)
+    if old_remote["title"] == TITLE:
+        set_title(old_remote["id"], archived_title)
+    if new_remote["title"] == pending_title:
+        set_title(new["id"], TITLE)
     update_daemon_state(state_path, slug, old_remote["id"], old_cost, new, anchors["cost"])
     close_old_discussion(old_remote["id"], closing_body)
     final = find_titles(owner, repo, {TITLE, archived_title})
@@ -605,7 +652,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.CalledProcessError) as exc:
         detail = exc.stderr if isinstance(exc, subprocess.CalledProcessError) else str(exc)
-        print(f"error: {detail}\nKeep writers paused; resolve the error and rerun the same command.", file=sys.stderr)
+        print(
+            f"error: {detail}\nKeep writers paused. Do not re-enable the renderer "
+            "until the rollover succeeds; resolve the error and rerun the same command.",
+            file=sys.stderr,
+        )
         return 1
 
 

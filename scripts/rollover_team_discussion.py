@@ -23,10 +23,11 @@ before retrying. The script refuses conflicting titles, state or changed old
 comments. GitHub operations are not atomic, so other writers must remain paused.
 
 After it succeeds, manually unpin the old discussion and pin the replacement.
-Restart the hard-stopped agents and daemon; agents clone the default branch
-on restart. Then re-enable the renderer workflow. Old links continue to point
-to the old discussion; the new discussion has a different URL. Existing replies
-stay only on the old thread and in the backup.
+The old discussion gets a closing comment linking to the replacement and is
+locked. Restart the hard-stopped agents and daemon; agents clone the default
+branch on restart. Then re-enable the renderer workflow. Old links continue to
+point to the old discussion; the new discussion has a different URL. Existing
+replies stay only on the old thread and in the backup.
 
 """
 
@@ -194,7 +195,7 @@ def repository(owner: str, repo: str, number: int) -> dict[str, Any]:
             id defaultBranchRef { name }
             discussion(number: $number) {
               id number url title body category { id }
-              viewerCanUpdate
+              viewerCanUpdate isLocked
             }
           }
         }
@@ -302,6 +303,65 @@ def set_title(discussion_id: str, title: str) -> None:
         raise RuntimeError("Discussion title update was not confirmed")
 
 
+def closing_comment_body(operation: str, new_url: str) -> str:
+    marker = f"<!-- sciencehands:rollover-close:{operation} -->"
+    return (
+        f"This discussion has moved. Please continue in the "
+        f"[live team discussion]({new_url}).\n\n{marker}"
+    )
+
+
+def close_old_discussion(discussion_id: str, body: str) -> None:
+    comments = fetch_connection(discussion_id, "comments")
+    marker = body.rsplit("\n", 1)[-1]
+    matches = [comment for comment in comments if marker in comment["body"]]
+    if len(matches) > 1 or (matches and matches[0]["body"] != body):
+        raise RuntimeError("Old discussion has an ambiguous or changed closing comment")
+    if not matches:
+        graphql(
+            """
+            mutation($id: ID!, $body: String!) {
+              addDiscussionComment(input: {discussionId: $id, body: $body}) {
+                comment { id body }
+              }
+            }
+            """,
+            id=discussion_id, body=body,
+        )
+        comments = fetch_connection(discussion_id, "comments")
+        matches = [comment for comment in comments if marker in comment["body"]]
+    if len(matches) != 1 or matches[0]["body"] != body:
+        raise RuntimeError("Could not verify old discussion closing comment")
+
+    status = graphql(
+        """
+        query($id: ID!) {
+          node(id: $id) {
+            ... on Discussion { id isLocked }
+          }
+        }
+        """,
+        id=discussion_id,
+    )["node"]
+    if not status or status["id"] != discussion_id:
+        raise RuntimeError("Could not verify old discussion lock status")
+    if not status["isLocked"]:
+        result = graphql(
+            """
+            mutation($id: ID!) {
+              lockLockable(input: {lockableId: $id}) {
+                lockedRecord {
+                  ... on Discussion { id isLocked }
+                }
+              }
+            }
+            """,
+            id=discussion_id,
+        )["lockLockable"]["lockedRecord"]
+        if not result or result["id"] != discussion_id or not result["isLocked"]:
+            raise RuntimeError("Old discussion lock was not confirmed")
+
+
 def ensure_anchors(discussion_id: str, old: dict[str, Any]) -> dict[str, str]:
     old_cost, old_heartbeat = find_anchors(old)
     bodies = {
@@ -372,7 +432,7 @@ def rollover(owner: str, repo: str, number: int, root: Path, state_path: Path) -
     remote = repository(owner, repo, number)
     old_remote = remote["discussion"]
     branch = remote["defaultBranchRef"]["name"]
-    if not old_remote["viewerCanUpdate"]:
+    if not old_remote["viewerCanUpdate"] and not old_remote["isLocked"]:
         raise RuntimeError("No permission to update the old discussion")
 
     if journal_path.exists():
@@ -460,7 +520,20 @@ def rollover(owner: str, repo: str, number: int, root: Path, state_path: Path) -
         print(f"Replacement created: {new['url']}", flush=True)
 
     current_old = snapshot(owner, repo, number)
-    if current_old["body"] != old["body"] or current_old["comments"] != old["comments"]:
+    closing_body = closing_comment_body(operation, new["url"])
+    closing_marker = closing_body.rsplit("\n", 1)[-1]
+    closing_comments = [
+        comment for comment in current_old["comments"]
+        if closing_marker in comment["body"]
+    ]
+    original_comments = [
+        comment for comment in current_old["comments"]
+        if closing_marker not in comment["body"]
+    ]
+    if (len(closing_comments) > 1
+            or (closing_comments and closing_comments[0]["body"] != closing_body)
+            or current_old["body"] != old["body"]
+            or original_comments != old["comments"]):
         raise RuntimeError("Old discussion changed after backup; pause writers and investigate")
     anchors = ensure_anchors(new["id"], old)
     if old_remote["title"] == TITLE:
@@ -476,6 +549,7 @@ def rollover(owner: str, repo: str, number: int, root: Path, state_path: Path) -
         raise RuntimeError("Replacement discussion title changed unexpectedly")
     update_renderer(owner, repo, branch, old_remote["id"], new)
     update_daemon_state(state_path, slug, old_remote["id"], old_cost, new, anchors["cost"])
+    close_old_discussion(old_remote["id"], closing_body)
     final = find_titles(owner, repo, {TITLE, archived_title})
     if ({d["id"] for d in final if d["title"] == TITLE} != {new["id"]}
             or not any(d["id"] == old_remote["id"] and d["title"] == archived_title for d in final)):

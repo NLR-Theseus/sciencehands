@@ -88,7 +88,7 @@ class FakeGitHub:
         self.old = {
             "id": "old", "number": 123, "url": URL, "title": rollover.TITLE,
             "body": "Original plan", "category": {"id": "category"},
-            "viewerCanUpdate": True,
+            "viewerCanUpdate": True, "isLocked": False,
             "comments": [
                 comment("cost", rollover.COST_MARKER + "\ncost"),
                 comment("heartbeat", rollover.HEARTBEAT_MARKER, [
@@ -101,6 +101,8 @@ class FakeGitHub:
         self.renderer = {"id": "old", "number": 123, "url": URL, "extra": "keep"}
         self.fail_after_creation = False
         self.fail_after_anchor = False
+        self.fail_after_closing_comment = False
+        self.fail_after_lock = False
         self.fail_renderer = False
 
     def repository(self, owner, repo, number):
@@ -136,14 +138,31 @@ class FakeGitHub:
         return deepcopy(self.discussions[node_id]["comments"])
 
     def graphql(self, query, **variables):
-        assert "addDiscussionComment" in query
-        nodes = self.discussions[variables["id"]]["comments"]
-        node = comment(f"new-{len(nodes)}", variables["body"])
-        nodes.append(node)
-        if self.fail_after_anchor:
-            self.fail_after_anchor = False
-            raise RuntimeError("response lost after adding anchor")
-        return {"addDiscussionComment": {"comment": {"id": node["id"]}}}
+        node_id = variables["id"]
+        if "addDiscussionComment" in query:
+            nodes = self.discussions[node_id]["comments"]
+            node = comment(f"new-{len(nodes)}", variables["body"])
+            nodes.append(node)
+            if node_id == "new" and self.fail_after_anchor:
+                self.fail_after_anchor = False
+                raise RuntimeError("response lost after adding anchor")
+            if node_id == "old" and self.fail_after_closing_comment:
+                self.fail_after_closing_comment = False
+                raise RuntimeError("response lost after adding closing comment")
+            return {"addDiscussionComment": {"comment": {"id": node["id"], "body": node["body"]}}}
+        if "lockLockable" in query:
+            discussion = self.discussions[node_id]
+            discussion["isLocked"] = True
+            result = {"id": node_id, "isLocked": True}
+            if self.fail_after_lock:
+                self.fail_after_lock = False
+                raise RuntimeError("response lost after locking discussion")
+            return {"lockLockable": {"lockedRecord": result}}
+        assert "isLocked" in query
+        return {"node": {
+            "id": node_id,
+            "isLocked": self.discussions[node_id]["isLocked"],
+        }}
 
     def renderer_state(self, owner, repo, branch):
         assert branch == "main"
@@ -201,7 +220,11 @@ def test_rollover_preserves_history_and_updates_both_states(setup):
     assert journal["complete"] is True
     assert json.loads(Path(journal["state_backup"]).read_text()) == original_state
     assert fake.old["title"] == "Team Roster and Discussion (archived #123)"
-    assert fake.old["comments"] == original["comments"]
+    assert fake.old["comments"][:-1] == original["comments"]
+    closing_comment = fake.old["comments"][-1]["body"]
+    assert "moved" in closing_comment
+    assert "[live team discussion](https://github.com/OWNER/REPO/discussions/456)" in closing_comment
+    assert fake.old["isLocked"] is True
     new = fake.discussions["new"]
     assert new["title"] == rollover.TITLE
     assert [c["body"] for c in new["comments"]] == [
@@ -240,21 +263,34 @@ def test_missing_default_state_refuses_rollover(setup, capsys):
     assert len(fake.discussions) == 1
 
 
-@pytest.mark.parametrize("failure", ["creation", "anchor", "renderer"])
+@pytest.mark.parametrize(
+    "failure",
+    ["creation", "anchor", "renderer", "closing-comment", "lock"],
+)
 def test_retry_recovers_partial_rollover_without_duplicates(setup, failure):
     fake, _, state_path = setup
     if failure == "creation":
         fake.fail_after_creation = True
     elif failure == "anchor":
         fake.fail_after_anchor = True
+    elif failure == "closing-comment":
+        fake.fail_after_closing_comment = True
+    elif failure == "lock":
+        fake.fail_after_lock = True
     else:
         fake.fail_renderer = True
     assert run(setup) == 1
-    assert json.loads(state_path.read_text())["team_discussion_id"] == "old"
+    expected_id = "new" if failure in ("closing-comment", "lock") else "old"
+    assert json.loads(state_path.read_text())["team_discussion_id"] == expected_id
     assert len(fake.discussions) == 2
     assert run(setup) == 0
     assert len(fake.discussions) == 2
     assert len(fake.discussions["new"]["comments"]) == 2
+    assert len([
+        comment for comment in fake.old["comments"]
+        if "sciencehands:rollover-close:" in comment["body"]
+    ]) == 1
+    assert fake.old["isLocked"] is True
     assert fake.renderer["id"] == json.loads(state_path.read_text())["team_discussion_id"] == "new"
 
 

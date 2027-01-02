@@ -51,10 +51,16 @@ submodule, for example `SH_CFD_TEAM_0` for computational fluid dynamics.
 Change the team by editing the variable (e.g., in `~/.config/sciencehands/.env`) and restart `sciencehands start`;
 the daemon attempts installation if the selected variation is not already installed.
 
-## Configuring agent teams
+## Configuring the agent team
 
 Agents in ScienceHands are assembled by combining system prompts, MCP servers, skills, and more.
 Users configure agent teams through YAML configs.
+
+### Quickstart: Create a custom agent team 
+
+Have your favorite coding assistant (e.g., Claude Code or Codex)  use the [add-your-agent](https://github.com/NLR-Theseus/sciencehands-awesome-contrib/blob/main/add-your-agent/SKILL.md) Agent Skill to create a new ScienceHands team for you from a) a source skill folder, b) a single SKILL.md, or c) from a repo URL containing a skill directory.
+
+### DIY (Do It Yourself)
 
 - The **Co-Advisor config** defines the orchestrator's profile (`sciencehands/agents/config/co_advisor/default.yaml`).
 - A **team role config** defines the base profile for each cosolver type, shared by all cosolvers and its nested sub-agents

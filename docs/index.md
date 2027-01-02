@@ -11,6 +11,7 @@ A co-work platform for scientific research raises the questions:
 
 2. What am I willing to spend (added cost & complexity) to augment the work of my human team with an agent team? 
 
+<video src="../assets/screenshots/demo-1.mp4" autoplay loop muted playsinline controls width="100%" aria-label="A demo of two scientists interacting with the ScienceHands Co-Advisor and a review agent"></video>
 
 ### How it works
 
